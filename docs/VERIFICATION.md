@@ -83,13 +83,24 @@ Validated on Windows (`x86_64-pc-windows-msvc`, `rustc 1.100.0`, `cargo 1.100.0`
 - **Phase B (Native discovery):** Added `<USERPROFILE>\.qoder\bin\qodercli` to `discovery::search_dirs`; default `scan` automatically selected native `qodercli.exe` over earlier `.cmd`/`.ps1` shims without executing shims. Direct `& $QoderExe --version` (`1.1.103`) and `--list-models` (18 models) exited 0.
 - **Phase C (Catalog & routing):** `scan --probe qoder --path "qoder=<QODER_EXE>"` **PASS** (`status: verified`, `version: 1.1.103`, 18/18 models matching case-sensitively, unknown `credit_multiplier`/`usage`/`efforts` retained). `recommend` selected `Ultimate` (`architect`/`reviewer`), `DeepSeek-V4-Pro` (`manager`), and `DeepSeek-Flash` (`specialist`/`assistant`) with `provider_native_review`. `providers disable`/`enable qoder` excluded and restored eligibility without altering project roles.
 - **Phase D (Live smoke, owner-approved `--native-review`, `--max-calls 3`, `--timeout 120`):**
+  - Owner authorization note: both the 1-call diagnostic and the subsequent 3-call smoke (`18ed5722adc80334-5aa8-3`) were explicitly authorized in session by the owner on 2026-12-02, and `accept --yes` was executed under that explicit authorization on the disposable run.
   - Initial attempt failed at `plan` (`exit=2`, `calls_used=1`) because `qodercli.exe 1.1.103` emitted a non-JSON skill-collision notice line on stdout before the JSON result envelope.
   - Fixed `src/adapters/qoder.rs` (`parse_result_json` + `subtype` check) with unit-test fixtures, then re-ran a bounded 3-call live run (`18ed5722adc80334-5aa8-3`): **PASS** (`exit=0`, `calls_used=3`):
-    - `plan` (`manager`, `DeepSeek-V4-Pro`): `submitted`, 1 attempt, 1276 bytes, 10556 ms, SHA-256 verified.
-    - `work` (`specialist`, `DeepSeek-Flash`): `submitted`, 1 attempt, 1651 bytes, 7803 ms, SHA-256 verified.
-    - `review` (`reviewer`, `Ultimate`): `submitted`, 1 attempt, 3159 bytes, 20782 ms, SHA-256 verified.
+    - `plan` (`manager`, `DeepSeek-V4-Pro`): `submitted`, 1 attempt, 1276 bytes, 10556 ms, SHA-256 verified, Qoder reported `0`/`0` tokens (marked `usage_valid=false`, unmeasured).
+    - `work` (`specialist`, `DeepSeek-Flash`): `submitted`, 1 attempt, 1651 bytes, 7803 ms, SHA-256 verified, Qoder reported `0`/`0` tokens (marked `usage_valid=false`, unmeasured).
+    - `review` (`reviewer`, `Ultimate`): `submitted`, 1 attempt, 3159 bytes, 20782 ms, SHA-256 verified, Qoder reported `0`/`0` tokens (marked `usage_valid=false`, unmeasured).
     - Sample `README.md` SHA-256 remained unchanged and no files were modified outside `.crewweave/`.
     - `accept --yes` recorded `explicit local human acceptance` (`accepted,accepted,accepted`); `resume` with the same policy kept `calls_used=3` (0 extra inference calls).
+
+### Windows release support matrix (Phase 00)
+
+| Provider / Component | Status on Windows x64 | Notes |
+| --- | --- | --- |
+| `qoder` (`qodercli.exe` `1.1.103`) | Verified live baseline | Native `.exe` only; `.cmd`/`.ps1` shims blocked; `0`/`0` tokens treated as unmeasured |
+| `codex` | Optional / unverified | Not installed on reference Windows device |
+| `antigravity` (`agy.exe` `1.5.21`) | Human-handoff-only | Never auto-invoked by automated runs |
+| `copilot`, `cursor`, `opencode`, etc. | Discovery-only (`adapter_required`) | Never executed without explicit external adapter |
+| `mock` / `external` v1 | Verified offline & integration fixture | Deterministic, no live subscription required |
 
 ## Completion criteria
 

@@ -13,7 +13,7 @@ CrewWeave is a local-first, provider-agnostic AI team orchestration runtime writ
 
 ## Status
 
-**Technical MVP candidate; not yet a production release.** The source implements offline discovery, model discovery for Codex, Qoder and Antigravity, heuristic model recommendation, a deterministic mock workflow, opt-in live report generation, checkpointing and human acceptance. Real provider compatibility, Rust build/test results and target-device smoke tests must be verified before declaring the MVP complete. Unsupported CLIs are detected but never executed.
+**Windows-first product candidate (Windows x64).** The source implements offline discovery, Qoder native CLI v1.1.103 integration (verified on Windows x64), optional/discovery-only adapters, heuristic model recommendation, a deterministic mock workflow, opt-in live report generation, checkpointing and human acceptance. macOS and Linux CI jobs remain compatibility checks, not supported release targets. Unsupported CLIs are detected but never executed.
 
 ## Quick start
 
