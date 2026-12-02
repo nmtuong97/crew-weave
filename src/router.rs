@@ -80,6 +80,33 @@ pub fn rank_with_journal(
     avoid: Option<(&str, &str)>,
     metrics: &[ModelMetrics],
 ) -> Vec<Candidate> {
+    rank_with_journal_for_class(
+        inventory,
+        role,
+        allowed,
+        disabled,
+        permission,
+        native_review,
+        allow_manual,
+        avoid,
+        metrics,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn rank_with_journal_for_class(
+    inventory: &Inventory,
+    role: Role,
+    allowed: &[String],
+    disabled: &[String],
+    permission: Permission,
+    native_review: bool,
+    allow_manual: bool,
+    avoid: Option<(&str, &str)>,
+    metrics: &[ModelMetrics],
+    task_class: Option<&str>,
+) -> Vec<Candidate> {
     let mut ranked = Vec::new();
     for provider in &inventory.providers {
         if provider.status != DiscoveryStatus::Verified
@@ -151,7 +178,8 @@ pub fn rank_with_journal(
                 } else {
                     0
                 };
-            let evidence = journal::model_evidence(metrics, &provider.id, &model.id);
+            let evidence =
+                journal::model_evidence_for_class(metrics, &provider.id, &model.id, task_class);
             let quality_adj = match evidence {
                 Some((_, _, rate)) if rate >= 0.8 => 12,
                 Some((_, _, rate)) if rate >= 0.5 => 4,

@@ -4,6 +4,7 @@ use crate::budget;
 use crate::contracts::*;
 use crate::discovery;
 use crate::gateway::{self, GatewayRequest};
+use crate::journal::{self, JournalEntry, JournalOutcome};
 use crate::project::Project;
 use crate::router::{self, Candidate};
 use crate::store::{self, Layout, RunLock};
@@ -257,6 +258,7 @@ fn mock_candidate() -> Candidate {
 }
 
 fn select(
+    layout: &Layout,
     state: &RunState,
     index: usize,
     inventory: &Inventory,
@@ -280,7 +282,10 @@ fn select(
     } else {
         None
     };
-    let mut ranked = router::rank(
+    let metrics = journal::load(layout)
+        .map(|e| journal::summarize(&e))
+        .unwrap_or_default();
+    let mut ranked = router::rank_with_journal_for_class(
         inventory,
         task.role,
         &state.policy.approved_providers,
@@ -289,6 +294,8 @@ fn select(
         state.policy.native_review,
         state.policy.allow_manual,
         retry_avoid.or(review_avoid),
+        &metrics,
+        Some(task.role.name()),
     );
     // Do not switch accounts/providers as a way to evade quota, auth or policy denial.
     if task.error.as_ref().is_some_and(|error| {
@@ -544,7 +551,7 @@ fn advance(
             save(dir, state)?;
             break;
         }
-        let Some(candidate) = select(state, index, inventory, disabled) else {
+        let Some(candidate) = select(layout, state, index, inventory, disabled) else {
             state.tasks[index].status = TaskStatus::Blocked;
             if state.tasks[index].error.is_none() {
                 state.tasks[index].error = Some(AgentError::new(
@@ -587,6 +594,39 @@ fn advance(
                 let filename = artifact_name(&state.tasks[index]);
                 let data = result.response.as_bytes();
                 store::write(&dir.join(&filename), data)?;
+                let prov_version = inventory
+                    .providers
+                    .iter()
+                    .find(|p| p.id == candidate.provider)
+                    .and_then(|p| p.version.clone());
+                let _ = journal::append_idempotent(
+                    layout,
+                    &JournalEntry {
+                        schema_version: SCHEMA_VERSION,
+                        entry_id: format!(
+                            "rt-{}-{}-{}",
+                            state.id, state.tasks[index].id, state.tasks[index].attempts
+                        ),
+                        timestamp: discovery::now(),
+                        task_class: state.tasks[index].role.name().to_owned(),
+                        provider: candidate.provider.clone(),
+                        requested_model: candidate.model.clone(),
+                        attested_model: result.attested_model.clone(),
+                        effort: candidate.effort.clone(),
+                        version: prov_version,
+                        outcome: JournalOutcome::Accepted,
+                        first_pass_accepted: state.tasks[index].attempts == 1,
+                        rework_count: state.tasks[index].attempts.saturating_sub(1),
+                        elapsed_ms: result.elapsed_ms,
+                        input_tokens: result.input_tokens,
+                        output_tokens: result.output_tokens,
+                        usage_valid: result.usage_valid,
+                        usage_provenance: result.usage_provenance.clone(),
+                        cost_known: false,
+                        cost_units: None,
+                        reviewer_independent: true,
+                    },
+                );
                 state.tasks[index].evidence = Some(Evidence {
                     filename,
                     sha256: store::digest(data),

@@ -55,6 +55,10 @@ fn is_terminal_envelope(value: &Value) -> bool {
             || value.get("error").is_some())
 }
 
+fn is_documented_notice_line(line: &str) -> bool {
+    line.starts_with("Skill command '") && line.contains("' was renamed to '")
+}
+
 fn parse_result_json(stdout: &str) -> AgentOutcome<Value> {
     if let Ok(value) = serde_json::from_str::<Value>(stdout) {
         return if is_terminal_envelope(&value) {
@@ -69,7 +73,11 @@ fn parse_result_json(stdout: &str) -> AgentOutcome<Value> {
             let value = serde_json::from_str::<Value>(line).map_err(|_| invalid_output())?;
             if is_terminal_envelope(&value) {
                 matches.push(value);
+            } else {
+                return Err(invalid_output());
             }
+        } else if !is_documented_notice_line(line) {
+            return Err(invalid_output());
         }
     }
     if matches.len() == 1 {
@@ -83,6 +91,21 @@ fn parse_result_json(stdout: &str) -> AgentOutcome<Value> {
 fn normalize(output: process::Output, request: &AgentRequest) -> AgentOutcome<AgentResult> {
     let output = checked(output)?;
     let value = parse_result_json(&output.stdout)?;
+    if let Some(v) = value.get("is_error") {
+        if !v.is_boolean() {
+            return Err(invalid_output());
+        }
+    }
+    if let Some(v) = value.get("subtype") {
+        if !v.is_string() {
+            return Err(invalid_output());
+        }
+    }
+    if let Some(v) = value.get("status") {
+        if !v.is_string() {
+            return Err(invalid_output());
+        }
+    }
     if value.get("is_error").and_then(Value::as_bool) == Some(true)
         || value.get("error").is_some_and(|error| !error.is_null())
         || value
@@ -101,6 +124,29 @@ fn normalize(output: process::Output, request: &AgentRequest) -> AgentOutcome<Ag
         .or_else(|| value.get("response"))
         .and_then(Value::as_str)
         .ok_or_else(invalid_output)?;
+    if let Some(m) = value.get("model") {
+        let Some(m_str) = m.as_str() else {
+            return Err(invalid_output());
+        };
+        if !valid_model_id(m_str) {
+            return Err(invalid_output());
+        }
+    }
+    if let Some(u) = value.get("usage") {
+        if !u.is_object() {
+            return Err(invalid_output());
+        }
+        if let Some(inp) = u.get("input_tokens") {
+            if !inp.is_u64() {
+                return Err(invalid_output());
+            }
+        }
+        if let Some(outp) = u.get("output_tokens") {
+            if !outp.is_u64() {
+                return Err(invalid_output());
+            }
+        }
+    }
     let mut result = make_result("qoder", request, text, output.elapsed_ms)?;
     result.session_id = value
         .get("session_id")
@@ -126,7 +172,7 @@ fn normalize(output: process::Output, request: &AgentRequest) -> AgentOutcome<Ag
         }
         (Some(i), None) | (None, Some(i)) if i > 0 => {
             result.usage_valid = true;
-            result.usage_provenance = Some("qoder_cli_usage".to_owned());
+            result.usage_provenance = Some("qoder_partial_usage".to_owned());
         }
         _ => {
             result.usage_valid = false;
@@ -303,5 +349,42 @@ mod tests {
             zero_res.usage_provenance.as_deref(),
             Some("qoder_reported_zero_unmeasured")
         );
+
+        // Truncated JSON, missing result, wrong field types, empty response, unexpected line, partial usage, attested model.
+        for bad_stdout in [
+            r#"{"type":"result","subtype":"success""#,
+            r#"{"type":"result","subtype":"success","is_error":false}"#,
+            r#"{"type":"result","subtype":"success","is_error":"false","result":"OK"}"#,
+            r#"{"type":"result","subtype":"success","is_error":false,"result":"   "}"#,
+            "Unexpected random stdout line\n{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"OK\"}\n",
+            r#"{"type":"result","subtype":"success","is_error":false,"result":"OK","usage":{"input_tokens":"bad"}}"#,
+            r#"{"type":"result","subtype":"success","is_error":false,"result":"OK","model":"--bad"}"#,
+        ] {
+            let out = process::Output {
+                success: true,
+                stdout: bad_stdout.into(),
+                stderr: String::new(),
+                elapsed_ms: 10,
+            };
+            assert_eq!(
+                normalize(out, &request).unwrap_err().kind,
+                ErrorKind::InvalidOutput,
+                "expected InvalidOutput for {bad_stdout}"
+            );
+        }
+
+        let partial = process::Output {
+            success: true,
+            stdout: r#"{"type":"result","subtype":"success","is_error":false,"result":"OK","model":"OtherModel","usage":{"input_tokens":42}}"#.into(),
+            stderr: String::new(),
+            elapsed_ms: 10,
+        };
+        let partial_res = normalize(partial, &request).unwrap();
+        assert!(partial_res.usage_valid);
+        assert_eq!(
+            partial_res.usage_provenance.as_deref(),
+            Some("qoder_partial_usage")
+        );
+        assert_eq!(partial_res.attested_model.as_deref(), Some("OtherModel"));
     }
 }

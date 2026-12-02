@@ -4,6 +4,7 @@ use crate::budget;
 use crate::contracts::*;
 use crate::discovery;
 use crate::gateway::{self, GatewayRequest};
+use crate::journal::{self, JournalEntry, JournalOutcome};
 use crate::ledger;
 use crate::project::Project;
 use crate::router::{self, Candidate};
@@ -1154,6 +1155,7 @@ fn is_ready(task: &DagTaskState, all: &[DagTaskState], retry: bool) -> bool {
 }
 
 fn select_candidate(
+    layout: &Layout,
     state: &DagRunState,
     task: &DagTaskState,
     inventory: &Inventory,
@@ -1179,7 +1181,10 @@ fn select_candidate(
     } else {
         None
     };
-    router::rank(
+    let metrics = journal::load(layout)
+        .map(|e| journal::summarize(&e))
+        .unwrap_or_default();
+    router::rank_with_journal_for_class(
         inventory,
         task.spec.role,
         &state.policy.approved_providers,
@@ -1188,6 +1193,8 @@ fn select_candidate(
         state.policy.native_review,
         state.policy.allow_manual,
         avoid,
+        &metrics,
+        Some(task.spec.role.name()),
     )
     .into_iter()
     .next()
@@ -1348,7 +1355,7 @@ fn advance_dag(
                 ));
                 continue;
             }
-            let Some(candidate) = select_candidate(state, task, inventory) else {
+            let Some(candidate) = select_candidate(layout, state, task, inventory) else {
                 state.tasks[idx].status = DagTaskStatus::Blocked;
                 state.tasks[idx].error = Some(AgentError::new(
                     ErrorKind::Unavailable,
@@ -1478,6 +1485,43 @@ fn advance_dag(
                     let data = res.response.as_bytes();
                     store::write(&dir.join(&filename), data)?;
                     let evidence_sha = store::digest(data);
+                    let prov_version = inventory
+                        .providers
+                        .iter()
+                        .find(|p| p.id == res.provider)
+                        .and_then(|p| p.version.clone());
+                    let effort = state.tasks[idx]
+                        .candidate
+                        .as_ref()
+                        .and_then(|c| c.effort.clone());
+                    let _ = journal::append_idempotent(
+                        layout,
+                        &JournalEntry {
+                            schema_version: SCHEMA_VERSION,
+                            entry_id: format!(
+                                "dag-{}-{}-{}",
+                                state.id, state.tasks[idx].spec.id, state.tasks[idx].attempts
+                            ),
+                            timestamp: discovery::now(),
+                            task_class: state.tasks[idx].spec.role.name().to_owned(),
+                            provider: res.provider.clone(),
+                            requested_model: res.model.clone(),
+                            attested_model: res.attested_model.clone(),
+                            effort,
+                            version: prov_version,
+                            outcome: JournalOutcome::Accepted,
+                            first_pass_accepted: state.tasks[idx].attempts == 1,
+                            rework_count: state.tasks[idx].attempts.saturating_sub(1),
+                            elapsed_ms: res.elapsed_ms,
+                            input_tokens: res.input_tokens,
+                            output_tokens: res.output_tokens,
+                            usage_valid: res.usage_valid,
+                            usage_provenance: res.usage_provenance.clone(),
+                            cost_known: false,
+                            cost_units: None,
+                            reviewer_independent: true,
+                        },
+                    );
                     state.tasks[idx].evidence = Some(Evidence {
                         filename,
                         sha256: evidence_sha,

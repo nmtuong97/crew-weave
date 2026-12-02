@@ -697,7 +697,10 @@ fn execute(args: &[String]) -> AppResult<bool> {
             }))?;
         }
         ["eval"] if options.mock => {
-            emit(&journal::eval_mock_suite())?;
+            let results = journal::run_eval_suite(false);
+            let all_ok = results.iter().all(|r| r.passed);
+            emit(&results)?;
+            return Ok(all_ok);
         }
         ["budget", "init"] => {
             let max_calls = options.max_calls.unwrap_or(12);
