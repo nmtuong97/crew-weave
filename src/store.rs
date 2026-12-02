@@ -28,7 +28,7 @@ pub fn invalid(message: &str) -> io::Error {
 
 pub fn safe_dir(path: &Path) -> io::Result<()> {
     match fs::symlink_metadata(path) {
-        Ok(meta) if meta.is_dir() && !meta.file_type().is_symlink() => Ok(()),
+        Ok(meta) if meta.is_dir() && !crate::path_policy::is_reparse_or_symlink(&meta) => Ok(()),
         Ok(_) => Err(invalid("runtime directory is not a regular directory")),
         Err(error) if error.kind() == io::ErrorKind::NotFound => fs::create_dir(path),
         Err(error) => Err(error),
@@ -37,7 +37,7 @@ pub fn safe_dir(path: &Path) -> io::Result<()> {
 
 fn check_file(path: &Path) -> io::Result<()> {
     match fs::symlink_metadata(path) {
-        Ok(meta) if meta.is_file() && !meta.file_type().is_symlink() => Ok(()),
+        Ok(meta) if meta.is_file() && !crate::path_policy::is_reparse_or_symlink(&meta) => Ok(()),
         Ok(_) => Err(invalid("runtime file must be a regular non-symlink file")),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
         Err(error) => Err(error),

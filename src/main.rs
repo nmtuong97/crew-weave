@@ -26,7 +26,7 @@ Usage:
   crewweave resume RUN_ID [--mock | --live PROVIDERS] [--retry]
   crewweave accept RUN_ID --yes
   crewweave stage RUN_ID --bundle FILE
-  crewweave promote RUN_ID --yes
+  crewweave promote RUN_ID --digest SHA256 --yes
   crewweave rollback RUN_ID --yes
   crewweave metrics
   crewweave eval --mock
@@ -66,6 +66,7 @@ struct Options {
     concurrency: Option<usize>,
     dag: bool,
     bundle: Option<PathBuf>,
+    digest: Option<String>,
     retry: bool,
     recover_lock: bool,
     yes: bool,
@@ -111,6 +112,7 @@ fn parse(args: &[String]) -> AppResult<Options> {
             "--campaign" => options.campaign = Some(next(&mut iter)?),
             "--concurrency" => options.concurrency = Some(next(&mut iter)?.parse()?),
             "--bundle" => options.bundle = Some(PathBuf::from(next(&mut iter)?)),
+            "--digest" => options.digest = Some(next(&mut iter)?),
             "--dag" => options.dag = true,
             "--mock" => options.mock = true,
             "--native-review" => options.native_review = true,
@@ -628,7 +630,18 @@ fn execute(args: &[String]) -> AppResult<bool> {
             emit(&workspace::stage_bundle(&layout, &bundle)?)?;
         }
         ["promote", id] if options.yes => {
-            emit(&workspace::promote(&layout, id, None)?)?;
+            let expected = options
+                .digest
+                .as_deref()
+                .filter(|d| !d.trim().is_empty())
+                .ok_or_else(|| store::invalid("promote requires --digest SHA256"))?;
+            workspace::approve_promotion(
+                &layout,
+                id,
+                expected,
+                "explicit local human promotion approval",
+            )?;
+            emit(&workspace::promote(&layout, id, expected)?)?;
         }
         ["rollback", id] if options.yes => {
             emit(&workspace::rollback(&layout, id)?)?;

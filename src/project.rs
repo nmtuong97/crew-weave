@@ -73,13 +73,14 @@ fn walk(
         if SKIP.contains(&name.as_str()) || name.starts_with('.') {
             continue;
         }
-        let Ok(kind) = entry.file_type() else {
+        let path = entry.path();
+        let Ok(meta) = fs::symlink_metadata(&path) else {
             continue;
         };
-        if kind.is_symlink() {
+        if crate::path_policy::is_reparse_or_symlink(&meta) {
             continue;
         }
-        let path = entry.path();
+        let kind = meta.file_type();
         if kind.is_dir() {
             walk(root, &path, depth + 1, count, signals, truncated);
         } else if kind.is_file() {

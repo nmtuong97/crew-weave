@@ -114,11 +114,7 @@ fn valid_task_id(id: &str) -> bool {
 }
 
 fn safe_relative_output(path: &str) -> bool {
-    !path.is_empty()
-        && !path.starts_with('/')
-        && !path.starts_with('\\')
-        && !path.contains("..")
-        && !path.contains(':')
+    crate::path_policy::validate_rel_path(path).is_ok()
 }
 
 pub fn validate_graph(graph: &TaskGraph, team: &TeamProposal, max_calls: u32) -> io::Result<()> {

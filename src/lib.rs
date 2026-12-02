@@ -6,6 +6,7 @@ pub mod discovery;
 pub mod gateway;
 pub mod journal;
 pub mod ledger;
+pub mod path_policy;
 pub mod process;
 pub mod project;
 pub mod router;
