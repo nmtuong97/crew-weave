@@ -9,59 +9,72 @@ Discover. Assemble. Orchestrate.
 
 English | [Tiếng Việt](README.vi.md)
 
-CrewWeave is an early-stage, local-first, provider-agnostic project for discovering installed coding-agent CLIs, assembling project-aware AI teams, and recommending suitable models for each type of work.
+CrewWeave is a local-first, provider-agnostic AI team orchestration runtime written in Rust. It discovers supported coding-agent CLIs, maps project roles to model candidates, and runs a checkpointed, evidence-producing workflow.
 
-## Vision
+## Status
 
-- Discover supported agent CLIs and available models on the current device.
-- Match project requirements to model capabilities, observed quality, cost and quota.
-- Use removable, independently tested provider adapters instead of hard-coded agents.
-- Organize architects, managers, specialists and assistants without binding roles to vendors.
-- Validate artifacts independently; preserve evidence, checkpoints and human control.
-- Invoke supported official CLIs without extracting credentials, bypassing policies or proxying raw models.
+**Technical MVP candidate; not yet a production release.** The source implements offline discovery, model discovery for Codex, Qoder and Antigravity, heuristic model recommendation, a deterministic mock workflow, opt-in live report generation, checkpointing and human acceptance. Real provider compatibility, Rust build/test results and target-device smoke tests must be verified before declaring the MVP complete. Unsupported CLIs are detected but never executed.
 
-## Project status
+## Quick start
 
-**Bootstrap / pre-MVP.** The current Rust scaffold only exposes help and version information. Discovery, adapter execution, model routing, project analysis, orchestration, and recovery are planned; they are not implemented yet. No provider is currently integrated or certified.
+Install stable Rust and Cargo. In a shell:
 
-## Development quick start
-
-Prerequisites: stable Rust and Cargo, Git.
-
-```sh
+~~~sh
 git clone https://github.com/nmtuong97/crew-weave.git
 cd crew-weave
+cargo build
 cargo run -- --help
-cargo run -- --version
+cargo run -- init --goal "Create a project plan"
+cargo run -- recommend
+cargo run -- run --mock --goal "Create a sample report"
+~~~
+
+The default scan only finds known local CLI names; it does not invoke them. Mock execution does not consume any AI quota. Copy the run ID from the JSON result:
+
+~~~sh
+cargo run -- status RUN_ID
+cargo run -- resume RUN_ID --mock
+~~~
+
+## Discover real models
+
+After reviewing detected executable paths, explicitly authorize their official metadata interfaces:
+
+~~~sh
+cargo run -- scan --probe codex,qoder,antigravity
+cargo run -- models
+cargo run -- recommend
+cargo run -- providers disable qoder
+cargo run -- providers enable qoder
+~~~
+
+Use `--probe all` to authorize all registered adapters, or `--path id=/absolute/path` to specify a trusted native executable. On Windows command-script shims are detected but not launched; a native executable is required. Detection is bounded, not an exhaustive whole-disk search. Unknown CLI names cannot be automatically identified.
+
+## Opt-in live workflow
+
+Verify provider terms, native permission settings, executable trust and account availability before running:
+
+~~~sh
+cargo run -- run --goal "Review this repository and draft a change plan" --live codex --max-calls 3
+cargo run -- accept RUN_ID --yes
+~~~
+
+Qoder requires explicit `--native-review`; Antigravity also requires `--allow-manual`. Native-review mode is not a strict read-only sandbox and starts from a temporary directory with the bounded prompt, not the project. Do not use it with untrusted providers or confidential material. No dangerous approval bypass flags are used. Unknown quota remains unknown; call limits are not monetary budgets.
+
+Live execution produces draft reports or patch text, not automatically applied code edits or releases. Human acceptance is explicit and requires matching evidence hashes. Architect and assistant are recommendation roles; the MVP workflow runs manager, specialist and reviewer sequentially. A reviewer may share the same model when no independent candidate is eligible.
+
+## Development
+
+~~~sh
 cargo fmt --all -- --check
+cargo test --all-targets
 cargo clippy --all-targets -- -D warnings
-cargo test --locked
-```
+~~~
 
-## Design
-
-```text
-Project + device discovery
-          |
-       Team proposal
-          |
-   Roles / routing policy
-          |
-     Core contracts
-          |
-    Adapter registry
-          |
- Official agent CLIs / local tools
-```
-
-Candidate providers include Codex, Qoder, Antigravity and future compatible CLIs. Discovery is limited to supported detection strategies; detection does not imply integration. Use of each provider must comply with its current terms and account restrictions.
-
-See [project brief](docs/PROJECT_BRIEF.md), [architecture](docs/ARCHITECTURE.md), [adapter contract](docs/ADAPTER_CONTRACT.md), and [roadmap](docs/ROADMAP.md).
+See [architecture](docs/ARCHITECTURE.md), [adapter contract](docs/ADAPTER_CONTRACT.md), [roadmap](docs/ROADMAP.md), [verification](docs/VERIFICATION.md), and [provider integration notes](docs/PROVIDERS.md).
 
 ## Contributing
 
-Read [CONTRIBUTING.md](CONTRIBUTING.md), [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md), [SECURITY.md](SECURITY.md), and [AGENTS.md](AGENTS.md). English is the canonical documentation language; Vietnamese documentation is welcome. Maintainer: [Mạnh Tường (@nmtuong97)](https://github.com/nmtuong97).
+Read [CONTRIBUTING.md](CONTRIBUTING.md), [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md), [SECURITY.md](SECURITY.md), and [AGENTS.md](AGENTS.md). English is canonical; Vietnamese documentation is welcome. Maintainer: [Mạnh Tường (@nmtuong97)](https://github.com/nmtuong97).
 
-## License
-
-[MIT](LICENSE). CrewWeave is independent and is not affiliated with any listed provider.
+[MIT](LICENSE). Independent project, not affiliated with listed providers.

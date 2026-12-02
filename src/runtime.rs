@@ -234,7 +234,6 @@ fn prompt(dir: &Path, state: &RunState, index: usize) -> io::Result<String> {
 
 fn invoke(
     layout: &Layout,
-    dir: &Path,
     state: &RunState,
     index: usize,
     candidate: &Candidate,
@@ -242,15 +241,22 @@ fn invoke(
     instruction: String,
 ) -> AgentOutcome<AgentResult> {
     let task = &state.tasks[index];
-    // Native-review providers are explicitly opt-in and do not claim strict read-only
-    // enforcement. Keep their starting directory outside the project.
-    let native_dir = dir.join("native-workspace");
-    let workspace = if candidate.permission == Permission::ProviderNativeReview {
-        store::safe_dir(&native_dir).map_err(|_| AgentError::new(ErrorKind::PolicyDenied, "cannot prepare native workspace"))?;
-        native_dir
+    // Native-review providers have no CrewWeave-enforced read-only sandbox.
+    // Use a separate temporary working directory and only the bounded prompt.
+    struct NativeWorkspace(PathBuf);
+    impl Drop for NativeWorkspace {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    let native = if candidate.permission == Permission::ProviderNativeReview {
+        let path = std::env::temp_dir().join(format!("crewweave-native-{}", store::unique_id()));
+        std::fs::create_dir(&path).map_err(|_| AgentError::new(ErrorKind::PolicyDenied, "cannot prepare native workspace"))?;
+        Some(NativeWorkspace(path))
     } else {
-        layout.project.clone()
+        None
     };
+    let workspace = native.as_ref().map_or_else(|| layout.project.clone(), |temp| temp.0.clone());
     let request = AgentRequest {
         schema_version: SCHEMA_VERSION, run_id: state.id.clone(), task_id: task.id.clone(),
         role: task.role, workspace, prompt: instruction, model: candidate.model.clone(),
@@ -367,7 +373,7 @@ fn advance(
         state.tasks[index].error = None;
         state.calls_used += 1;
         save(dir, state)?; // Charge and checkpoint before invoking an external process.
-        match invoke(layout, dir, state, index, &candidate, inventory, instruction) {
+        match invoke(layout, state, index, &candidate, inventory, instruction) {
             Ok(result) => {
                 if result.provider != candidate.provider || result.model != candidate.model {
                     state.tasks[index].status = TaskStatus::Blocked;

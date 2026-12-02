@@ -36,7 +36,7 @@ pub fn terminate(child: &mut Child) {
     {
         let group = format!("-{}", child.id());
         let _ = Command::new("/bin/kill")
-            .args(["-KILL", "--", &group])
+            .args(["-KILL", &group])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())

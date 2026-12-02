@@ -7,7 +7,7 @@ fn parse_models(text: &str) -> AgentOutcome<Vec<Model>> {
         let line = line.trim();
         let id = line.split_whitespace().next()?;
         // Official list uses model slugs followed by labels.
-        if !id.contains('-') || line == id {
+        if !id.contains('-') || !line.contains("  ") || line == id {
             return None;
         }
         model(id, line, vec![], "agy models")

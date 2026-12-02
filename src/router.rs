@@ -41,6 +41,8 @@ fn tier_score(role: Role, tier: Tier) -> i32 {
     }
 }
 
+// Keep the explicit eligibility parameters visible until policy contracts stabilize.
+#[allow(clippy::too_many_arguments)]
 pub fn rank(
     inventory: &Inventory,
     role: Role,

@@ -11,7 +11,8 @@ fn parse_models(text: &str) -> AgentOutcome<Vec<Model>> {
         let line = line.trim();
         let id = line.split_whitespace().next()?;
         let known_tier = ["auto", "efficient", "performance", "ultimate"].contains(&id);
-        if !known_tier && !id.contains('-') && !id.contains('/') {
+        let known_prefix = ["gpt-", "claude-", "gemini-", "qwen-", "deepseek-", "qoder-", "kimi-", "glm-"].iter().any(|prefix| id.starts_with(prefix));
+        if !known_tier && !known_prefix {
             return None;
         }
         model(id, line, vec![], "qoder --list-models")

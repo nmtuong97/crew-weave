@@ -151,8 +151,13 @@ pub fn scan(
         }
         let exe = custom.iter().find(|(name, _)| name == id)
             .and_then(|(_, path)| fingerprint(path).ok())
-            .filter(|exe| !exe.path.starts_with(project))
-            .or_else(|| find(&dirs, adapter.executables(), project));
+             .filter(|exe| !exe.path.starts_with(project));
+        // An explicit invalid path must not silently fall back to a different executable.
+        let exe = if custom.iter().any(|(name, _)| name == id) {
+            exe
+        } else {
+            find(&dirs, adapter.executables(), project)
+        };
         let Some(exe) = exe else { continue };
         let mut provider = Provider {
             id: id.to_owned(),

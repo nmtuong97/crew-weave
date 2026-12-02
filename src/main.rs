@@ -223,7 +223,7 @@ fn execute(args: &[String]) -> AppResult<bool> {
             if adapters::by_id(provider).is_none() {
                 return Err(store::invalid("provider has no registered adapter").into());
             }
-            project.disabled_providers.retain(|item| item != provider);
+            project.disabled_providers.retain(|item| item.as_str() != *provider);
             if *action == "disable" {
                 project.disabled_providers.push((*provider).to_owned());
             }
