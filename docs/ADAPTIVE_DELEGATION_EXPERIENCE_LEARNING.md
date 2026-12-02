@@ -14,6 +14,8 @@ ADEL is the refined design of the earlier Model Experience Learning (MEL) propos
 
 **Companion design:** [Adaptive Reasoning Effort & Hierarchical Escalation (ARE)](ADAPTIVE_REASONING_EFFORT.md) extends profile-aware delegation with bounded effort selection, runtime-mediated self-escalation and evidence-bound handoff. Record requested/effective effort, attempt sequence, verified outcomes and attribution; learn compact effort guidance within the existing playbook budget. Advice cannot expand the approved Reasoning Envelope. Do not count a later successful attempt as first-pass acceptance.
 
+**Companion design:** [Flexible Execution Modes (FEM)](FLEXIBLE_EXECUTION_MODES.md) requires experience retrieval and deterministic instruction compilation to work with a single worker and no mandatory Manager inference. Scope optional curator calls to the same approved harness/model policy, enforce solo concurrency, and do not treat self-curation as independent evidence. Existing memory and quality limits remain unchanged.
+
 ## 1. Executive summary (Tiếng Việt)
 
 CrewWeave không chỉ cần biết **giao việc cho model nào**, mà còn cần biết **giao việc như thế nào để model đó đạt chất lượng cao nhất**.

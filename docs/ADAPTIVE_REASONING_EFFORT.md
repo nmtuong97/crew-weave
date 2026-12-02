@@ -8,6 +8,8 @@
 
 This proposal addresses how much reasoning effort to spend on a task, who may decide to change it, when to stop, and how to hand work back to a parent agent. It does not change the existing release gate, close independent review findings, authorize live inference or merge PR #1. P1-11 and IT-55–IT-66 are proposed extension requirements.
 
+**Companion design:** [Flexible Execution Modes (FEM)](FLEXIBLE_EXECUTION_MODES.md) applies the Reasoning Envelope and deterministic controller to solo execution without mandatory parent-agent inference. A pinned model may change only approved effort settings, not model identity; adaptive model fallback stays within the approved set. Root handoff goes to the human or blocked state, and mode transitions cannot reset budgets, widen scope or weaken verification.
+
 ## 1. Executive summary (Tiếng Việt)
 
 CrewWeave không nên mặc định dùng thinking cao cho tất cả nhiệm vụ, cũng không nên bắt mọi nhiệm vụ bắt đầu ở Low rồi tăng tuần tự. Mục tiêu là chọn mức suy luận vừa đủ để đạt tiêu chuẩn chất lượng, xét độ khó, rủi ro, năng lực model, chi phí, thời gian và kinh nghiệm đã kiểm chứng.

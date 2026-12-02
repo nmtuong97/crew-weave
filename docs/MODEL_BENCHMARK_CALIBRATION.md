@@ -11,6 +11,8 @@ This design extends the earlier ADEL proposal with initial calibration and contr
 
 **Companion design:** [Adaptive Reasoning Effort & Hierarchical Escalation (ARE)](ADAPTIVE_REASONING_EFFORT.md) uses task-class calibration across explicitly selected model/effort profiles to choose initial effort and bounded transitions. Do not silently expand the benchmark into every effort combination. Keep effort support, actual coverage, usage provenance and uncertainty explicit; compare strategies only under owner-approved campaigns and equivalent quality gates.
 
+**Companion design:** [Flexible Execution Modes (FEM)](FLEXIBLE_EXECUTION_MODES.md) allows setup with only one supported coding agent or a pinned model. Benchmark selection and Full coverage remain restricted to the exact eligible owner-approved profiles of that setup; Skip and compatible cache reuse need no inference. Calibration does not authorize another harness, model or team topology.
+
 ## 1. Executive summary (Tiếng Việt)
 
 CrewWeave cần giải quyết vấn đề cold start: khi mới setup dự án, hệ thống chưa có đủ dữ liệu thực tế để lựa chọn model và biết cách giao việc phù hợp.

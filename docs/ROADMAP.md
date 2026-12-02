@@ -27,3 +27,7 @@ MVP gate: end-to-end project recommendation and mock execution with no provider 
 ## Proposed product extension — adaptive reasoning effort and hierarchical escalation
 
 [Adaptive Reasoning Effort & Hierarchical Escalation (ARE)](ADAPTIVE_REASONING_EFFORT.md) proposes hybrid control: parent-approved reasoning envelopes, runtime-mediated worker effort escalation and concise evidence-bound handoff. It is a proposed extension (P1-11 / IT-55–IT-66), not an implemented feature or a change to the current release gate. Reuse MBC effort calibration and ADEL experience; enforce provider-supported effort settings, shared campaign budgets, early stopping and required quality gates. Verify core safety before enabling live adaptive execution.
+
+## Proposed product extension — flexible execution modes
+
+[Flexible Execution Modes (FEM)](FLEXIBLE_EXECUTION_MODES.md) proposes Single Agent First, Multi-Agent When Needed: Solo Fixed Model, Solo Adaptive Model, single-harness team and multi-harness team presets over the same authorized core. It is a proposed extension (P1-12 / IT-67–IT-78), not an implemented feature or a change to the current release gate. Preserve model pins, harness allowlists, review independence, bounded native coordination and shared campaign accounting; reuse optional MBC/ADEL/ARE without mandatory extra agent calls. Verify a supported Windows harness first; additional providers remain separately validated extensions.
