@@ -95,6 +95,7 @@ fn names(base: &str) -> Vec<String> {
             format!("{base}.exe"),
             format!("{base}.cmd"),
             format!("{base}.bat"),
+            format!("{base}.ps1"),
             base.to_owned(),
         ]
     }
@@ -105,6 +106,7 @@ fn names(base: &str) -> Vec<String> {
 }
 
 fn find(dirs: &[PathBuf], candidates: &[&str], project: &Path) -> Option<Executable> {
+    let mut fallback = None;
     for dir in dirs {
         for candidate in candidates {
             for name in names(candidate) {
@@ -112,14 +114,21 @@ fn find(dirs: &[PathBuf], candidates: &[&str], project: &Path) -> Option<Executa
                 if executable_file(&path) {
                     if let Ok(exe) = fingerprint(&path) {
                         if !exe.path.starts_with(project) {
-                            return Some(exe);
+                            // Keep a non-launchable shim visible for diagnostics, but
+                            // do not let it hide a native CLI later in the search path.
+                            if launchable(&exe) {
+                                return Some(exe);
+                            }
+                            if fallback.is_none() {
+                                fallback = Some(exe);
+                            }
                         }
                     }
                 }
             }
         }
     }
-    None
+    fallback
 }
 
 pub fn launchable(exe: &Executable) -> bool {
@@ -194,17 +203,21 @@ pub fn scan(
             models: vec![],
             permissions: adapter.permissions().to_vec(),
             manual_by_default: adapter.manual_by_default(),
+            human_handoff_only: adapter.human_handoff_only(),
             error: None,
             verified_at: None,
             usage: None,
         };
         if probe_ids.iter().any(|item| item == id) {
             let result = (|| {
-                if !launchable(&provider.executable) || !unchanged(&provider.executable) {
+                if !launchable(&provider.executable) {
                     return Err(AgentError::new(
                         ErrorKind::PolicyDenied,
-                        "unlaunchable or changed executable",
+                        "non-launchable CLI (Windows shims are discovery-only); install the official native CLI or specify a trusted native executable with --path",
                     ));
+                }
+                if !unchanged(&provider.executable) {
+                    return Err(AgentError::new(ErrorKind::PolicyDenied, "executable changed; review its path and rescan"));
                 }
                 // Probe from a neutral directory, not the project: avoid project hooks.
                 struct ProbeDirectory(PathBuf);
@@ -278,6 +291,7 @@ pub fn scan(
                 models: vec![],
                 permissions: vec![],
                 manual_by_default: true,
+                human_handoff_only: true,
                 error: None,
                 verified_at: None,
                 usage: None,
@@ -289,5 +303,38 @@ pub fn scan(
         schema_version: SCHEMA_VERSION,
         scanned_at: now(),
         providers,
+    }
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn native_executable_is_preferred_to_earlier_windows_shim() {
+        let root = std::env::temp_dir().join(format!("crewweave-native-test-{}", crate::store::unique_id()));
+        fs::create_dir(&root).unwrap();
+        struct Cleanup(PathBuf);
+        impl Drop for Cleanup {
+            fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); }
+        }
+        let _cleanup = Cleanup(root.clone());
+        let shim_dir = root.join("shim");
+        let native_dir = root.join("native");
+        let project = root.join("project");
+        for dir in [&shim_dir, &native_dir, &project] {
+            fs::create_dir(dir).unwrap();
+        }
+        let shim = shim_dir.join("qoder.cmd");
+        let native = native_dir.join("qoder.exe");
+        fs::write(&shim, b"fixture shim; must never run").unwrap();
+        fs::write(&native, b"fixture native; not executed").unwrap();
+        let project = project.canonicalize().unwrap();
+        let found = find(&[shim_dir.clone(), native_dir], &["qoder"], &project).unwrap();
+        assert_eq!(found.path, native.canonicalize().unwrap());
+        assert!(launchable(&found));
+        let found = find(&[shim_dir], &["qoder"], &project).unwrap();
+        assert_eq!(found.path, shim.canonicalize().unwrap());
+        assert!(!launchable(&found));
     }
 }

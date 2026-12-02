@@ -59,6 +59,7 @@ pub fn rank(
             || disabled.contains(&provider.id)
             || (!allowed.is_empty() && !allowed.contains(&provider.id))
             || (provider.manual_by_default && !allow_manual)
+            || (provider.human_handoff_only && role != Role::Architect)
             || !provider
                 .verified_at
                 .is_some_and(|time| discovery::now().saturating_sub(time) <= MAX_CATALOG_AGE)
@@ -140,9 +141,10 @@ pub fn rank(
             ranked.push(Candidate {
                 provider: provider.id.clone(), model: model.id.clone(), effort,
                 permission: actual_permission, score, manual: provider.manual_by_default,
-                rationale: format!("Tier {:?} ({}); account pressure {:?}%; credit multiplier {:?}; model quota {:?}; permission {:?}; score is heuristic, not benchmark.",
+                rationale: format!("Tier {:?} ({}); account pressure {:?}%; credit multiplier {:?}; model quota {:?}; permission {:?}; {}; score is heuristic, not benchmark.",
                     model.tier, model.tier_source, pressure, model.credit_multiplier,
-                    model.quota_remaining, actual_permission),
+                    model.quota_remaining, actual_permission,
+                    if provider.human_handoff_only { "human handoff only; not an automated worker" } else { "subject to live policy" }),
             });
         }
     }
@@ -204,6 +206,7 @@ mod tests {
             }],
             permissions: vec![Permission::ReadOnly],
             manual_by_default: manual,
+            human_handoff_only: false,
             error: None,
             verified_at: Some(discovery::now()),
             usage: None,
@@ -255,6 +258,21 @@ mod tests {
             None
         )
         .is_empty());
+    }
+
+    #[test]
+    fn human_handoff_provider_is_an_architect_recommendation_only() {
+        let mut human = provider("human", Tier::Expert, true, DiscoveryStatus::Verified);
+        human.human_handoff_only = true;
+        let inventory = Inventory {
+            schema_version: SCHEMA_VERSION,
+            scanned_at: discovery::now(),
+            providers: vec![human],
+        };
+        assert!(rank(&inventory, Role::Manager, &[], &[], Permission::ReadOnly, true, true, None).is_empty());
+        let candidates = rank(&inventory, Role::Architect, &[], &[], Permission::ReadOnly, true, true, None);
+        assert_eq!(candidates.len(), 1);
+        assert!(candidates[0].rationale.contains("human handoff only"));
     }
 
     #[test]

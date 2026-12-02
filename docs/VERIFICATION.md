@@ -38,7 +38,7 @@ Confirm three accepted mock artifacts, no external agent invocation, unchanged c
 
 Use a disposable, non-sensitive project, not production code. Do not install or authenticate providers automatically. Use existing account sessions and inspect provider terms and settings. Run discovery without probes; verify paths manually. Then probe one provider at a time with --probe PROVIDER, confirm exact IDs, version and model list, and compare output to official CLI. Do not disclose account or token details in PRs.
 
-For Codex use a three-call read-only report workflow. For Qoder and Antigravity native review is opt-in: verify native permissions and run only on safe prompts. Antigravity requires manual-provider consent. If a CLI cannot enforce requested restrictions, do not execute. Check model identity, structured output parsing, error normalization, usage fields, timeout behavior, and no changes outside the intended runtime directories. Test quota/auth failures using synthetic fixtures; do not deliberately exhaust subscriptions.
+For Codex use a three-call read-only report workflow. For Qoder native review is opt-in: verify native permissions and run only on safe prompts. Antigravity is now human-handoff-only; inspect existing output offline rather than repeating automated live calls. If a CLI cannot enforce requested restrictions, do not execute. Check model identity, structured output parsing, error normalization, usage fields, timeout behavior, and no changes outside the intended runtime directories. Test quota/auth failures using synthetic fixtures; do not deliberately exhaust subscriptions.
 
 | Gate | Evidence |
 | --- | --- |
@@ -70,6 +70,10 @@ Validated on Windows (`x86_64-pc-windows-msvc`, `cargo 1.100.0`, `git 2.56.1`) s
 | `qoder` | `<USERPROFILE>\.qoder\entry\qoder.cmd` (`qodercli.ps1` npm shim) | `1.1.80` | **BLOCKED** (`policy_denied`) | **BLOCKED** | Windows npm install exposes `.cmd`/`.ps1` shims only; `discovery::launchable` intentionally blocks non-`.exe` shims. Fixed case-insensitive `--list-models` parser (`Auto`, `Ultimate`, `Fast`, `Efficient`, `Sonus`, `Cantus`, `Qwen*`, `Step-*`, `Kimi-*`, `GLM-*`, `DeepSeek-*`, `MiniMax-*`) and removed undocumented `--max-turns`. |
 | `codex` | Not installed | — | Not detected | — | No `codex` executable present on this Windows device. |
 | `copilot`, `cursor`, `opencode` | `<LOCALAPPDATA>\...\copilot.exe`, `cursor-agent.cmd`, `opencode.cmd` | — | `adapter_required` | — | Discovery-only; never executed. |
+
+## Follow-up after Windows validation
+
+[CI run 46808606086](https://github.com/nmtuong97/crew-weave/actions/runs/46808606086) passed test, Clippy and formatting on Windows, Linux and macOS at c3cd0f0. The recorded provider observations above are historical evidence, not a current authorization or a claim of full support. Prefer the official native Qoder installer on Windows; native executables now take precedence over earlier shims. Antigravity is now human-handoff-only pending clear policy scope, with offline envelope diagnostics. The original work-step invalid_output remains unresolved without the original redacted output shape. No repeat live call is required to verify the new offline safety gate. See [WINDOWS_MACOS_FOLLOWUP.md](WINDOWS_MACOS_FOLLOWUP.md).
 
 ## Completion criteria
 

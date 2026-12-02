@@ -123,6 +123,8 @@ pub struct Provider {
     pub models: Vec<Model>,
     pub permissions: Vec<Permission>,
     pub manual_by_default: bool,
+    #[serde(default)]
+    pub human_handoff_only: bool,
     pub error: Option<AgentError>,
     pub verified_at: Option<u64>,
     #[serde(default)]
@@ -184,6 +186,18 @@ pub struct AgentResult {
     pub output_tokens: Option<u64>,
 }
 
+/// Redacted structural diagnostics for an explicitly supplied CLI output file.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ResponseDiagnostic {
+    pub encoding: String,
+    pub output_bytes: usize,
+    pub terminal_status: Option<String>,
+    pub response_bytes: Option<usize>,
+    pub input_tokens: Option<u64>,
+    pub output_tokens: Option<u64>,
+    pub error: Option<AgentError>,
+}
+
 pub type AgentOutcome<T> = Result<T, AgentError>;
 
 pub trait AgentAdapter: Send + Sync {
@@ -195,6 +209,13 @@ pub trait AgentAdapter: Send + Sync {
     }
     fn manual_by_default(&self) -> bool {
         false
+    }
+    /// A human-only adapter may be discovered but cannot enter an automated run.
+    fn human_handoff_only(&self) -> bool {
+        false
+    }
+    fn diagnose_response(&self, _bytes: &[u8]) -> AgentOutcome<ResponseDiagnostic> {
+        Err(AgentError::new(ErrorKind::Unsupported, "offline response diagnostics unavailable for this adapter"))
     }
     fn list_models(&self, exe: &Executable, cwd: &std::path::Path) -> AgentOutcome<Vec<Model>>;
     fn inspect(&self, exe: &Executable, cwd: &std::path::Path) -> AgentOutcome<ModelMetadata> {

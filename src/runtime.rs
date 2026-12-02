@@ -35,6 +35,17 @@ impl Policy {
         }
         Ok(())
     }
+
+    pub fn validate_registry(&self, registry: &Registry) -> io::Result<()> {
+        self.validate()?;
+        for id in &self.approved_providers {
+            let adapter = registry.by_id(id).ok_or_else(|| store::invalid("approved adapter must be explicitly registered"))?;
+            if adapter.human_handoff_only() {
+                return Err(store::invalid(&format!("{id} requires human handoff; automated runs are disabled for this adapter")));
+            }
+        }
+        Ok(())
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -391,6 +402,7 @@ fn invoke(
             .models
             .iter()
             .any(|model| model.id == candidate.model)
+        || adapter.human_handoff_only()
         || !adapter.permissions().contains(&request.permission)
         || (adapter.manual_by_default() && !state.policy.allow_manual)
         || (request.permission == Permission::ProviderNativeReview && !state.policy.native_review)
@@ -418,15 +430,7 @@ pub fn create(
     policy: Policy,
     inventory: &Inventory,
 ) -> io::Result<RunState> {
-    if policy
-        .approved_providers
-        .iter()
-        .any(|id| registry.by_id(id).is_none())
-    {
-        return Err(store::invalid(
-            "approved adapter must be explicitly registered",
-        ));
-    }
+    policy.validate_registry(registry)?;
     let mut state = RunState::new(project, goal, policy)?;
     let dir = layout.run_dir(&state.id, true)?;
     let _lock = RunLock::acquire(&dir, false)?;
@@ -454,18 +458,10 @@ pub fn resume(
     retry: bool,
     recover_lock: bool,
 ) -> io::Result<RunState> {
+    confirmed_policy.validate_registry(registry)?;
     let dir = layout.run_dir(id, false)?;
     let _lock = RunLock::acquire(&dir, recover_lock)?;
     let mut state = load(layout, id)?;
-    if confirmed_policy
-        .approved_providers
-        .iter()
-        .any(|id| registry.by_id(id).is_none())
-    {
-        return Err(store::invalid(
-            "approved adapter must be explicitly registered",
-        ));
-    }
     if &state.policy != confirmed_policy {
         return Err(store::invalid("resume must explicitly confirm the original run policy, including live permissions and budget"));
     }
@@ -729,6 +725,18 @@ mod tests {
             false
         )
         .is_err());
+    }
+
+    #[test]
+    fn human_handoff_is_not_automated_even_with_manual_opt_in() {
+        let (_temp, layout, project, inventory, mut policy) = fixture();
+        policy.mock = false;
+        policy.approved_providers = vec!["antigravity".into()];
+        policy.native_review = true;
+        policy.allow_manual = true;
+        let error = create(&Registry::default(), &layout, &project, "goal", policy, &inventory).unwrap_err();
+        assert!(error.to_string().contains("requires human handoff"));
+        assert_eq!(fs::read_dir(&layout.runs).unwrap().count(), 0);
     }
 
     #[test]

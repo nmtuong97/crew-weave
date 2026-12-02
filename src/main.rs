@@ -10,6 +10,7 @@ Usage:
   crewweave scan [--probe codex,qoder,antigravity] [--path id=/absolute/path]
   crewweave doctor
   crewweave models
+  crewweave diagnose PROVIDER OUTPUT_FILE
   crewweave recommend [--goal "..."]
   crewweave providers list|enable|disable [provider]
   crewweave run --goal "..." [--mock]
@@ -23,9 +24,10 @@ Common options: --project PATH (default: current directory)
   --adapter ID=/absolute/executable  Explicit external adapter (repeat each invocation).
 Probe is explicit consent to execute named installed CLIs for version/model metadata.
 Live runs require fresh probes, explicit provider selection, and a bounded call budget.
-Use --native-review to authorize Qoder/Antigravity native permissions (not a strict
-read-only sandbox). Antigravity additionally requires --allow-manual; otherwise it
-remains a manual recommendation only. No provider is called for ordinary mock runs.
+Use --native-review for Qoder or explicitly approved native-review adapters (not a
+strict read-only sandbox). Antigravity is human-handoff-only; --allow-manual cannot
+enable automatic execution of it. Diagnose inspects a saved output file without
+launching an agent. No provider is called for ordinary mock runs.
 Live artifacts are draft reports/patch text; human acceptance is separate.
 Resume must repeat the original policy; --recover-lock is only for confirmed stale locks.
 "#;
@@ -161,6 +163,7 @@ fn existing_inventory(
                         .is_none_or(|exe| *exe == p.executable)
                 })
         });
+        refresh_policies(registry, &mut inventory);
         Ok(inventory)
     } else {
         Ok(discovery::scan(
@@ -170,6 +173,16 @@ fn existing_inventory(
             &[],
             &project.disabled_providers,
         ))
+    }
+}
+
+fn refresh_policies(registry: &Registry, inventory: &mut Inventory) {
+    for provider in &mut inventory.providers {
+        if let Some(adapter) = registry.by_id(&provider.id) {
+            provider.human_handoff_only = adapter.human_handoff_only();
+            provider.manual_by_default = adapter.manual_by_default();
+            provider.permissions = adapter.permissions().to_vec();
+        }
     }
 }
 
@@ -204,6 +217,7 @@ fn scan(
             }
         }
     }
+    refresh_policies(registry, &mut inventory);
     store::write_json(&layout.inventory(), &inventory)?;
     Ok(inventory)
 }
@@ -217,7 +231,7 @@ fn policy(registry: &Registry, options: &Options) -> AppResult<runtime::Policy> 
         max_calls: options.max_calls.unwrap_or(3),
         timeout_seconds: options.timeout.unwrap_or(300),
     };
-    policy.validate()?;
+    policy.validate_registry(registry)?;
     Ok(policy)
 }
 
@@ -292,6 +306,15 @@ fn execute(args: &[String]) -> AppResult<bool> {
         .iter()
         .map(String::as_str)
         .collect::<Vec<_>>();
+    // Diagnostics are local and offline; no project layout or provider probe is needed.
+    if let ["diagnose", provider, file] = positional.as_slice() {
+        let adapter = crewweave::adapters::by_id(provider)
+            .ok_or_else(|| store::invalid("no registered built-in diagnostic adapter"))?;
+        let bytes = store::read(&PathBuf::from(file))?;
+        let diagnostic = adapter.diagnose_response(&bytes)?;
+        emit(&diagnostic)?;
+        return Ok(diagnostic.error.is_none());
+    }
     let root = match &options.project {
         Some(root) => root.clone(),
         None => std::env::current_dir()?,

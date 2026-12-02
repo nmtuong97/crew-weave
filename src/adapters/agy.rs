@@ -21,26 +21,76 @@ fn parse_models(text: &str) -> AgentOutcome<Vec<Model>> {
     nonempty_models(models)
 }
 
-fn normalize(output: process::Output, request: &AgentRequest) -> AgentOutcome<AgentResult> {
-    let output = checked(output)?;
-    let value: Value = serde_json::from_str(&output.stdout).map_err(|_| invalid_output())?;
-    if value.get("status").and_then(Value::as_str) != Some("SUCCESS") {
-        return Err(process::classify_failure(&value.to_string()));
-    }
-    let text = value
-        .get("response")
-        .and_then(Value::as_str)
-        .ok_or_else(invalid_output)?;
-    let mut result = make_result("antigravity", request, text, output.elapsed_ms)?;
-    result.session_id = value
-        .get("conversation_id")
-        .and_then(Value::as_str)
-        .map(str::to_owned);
-    result.input_tokens = value.pointer("/usage/input_tokens").and_then(Value::as_u64);
-    result.output_tokens = value
-        .pointer("/usage/output_tokens")
-        .and_then(Value::as_u64);
-    Ok(result)
+// Inspect a user-supplied envelope without emitting conversation IDs, prompts,
+// response text, raw diagnostics or provider error strings.
+fn diagnose(bytes: &[u8]) -> ResponseDiagnostic {
+    let mut result = ResponseDiagnostic {
+        encoding: "utf-8".into(),
+        output_bytes: bytes.len(),
+        terminal_status: None,
+        response_bytes: None,
+        input_tokens: None,
+        output_tokens: None,
+        error: None,
+    };
+    let parsed = (|| -> AgentOutcome<()> {
+        if bytes.len() > process::OUTPUT_LIMIT {
+            return Err(AgentError::new(ErrorKind::InvalidOutput, "output exceeds diagnostic byte limit"));
+        }
+        let text = if bytes.starts_with(&[0xff, 0xfe]) || bytes.starts_with(&[0xfe, 0xff]) {
+            let little = bytes.starts_with(&[0xff, 0xfe]);
+            result.encoding = if little { "utf-16le" } else { "utf-16be" }.into();
+            if (bytes.len() - 2) % 2 != 0 {
+                return Err(AgentError::new(ErrorKind::InvalidOutput, "incomplete UTF-16 code unit"));
+            }
+            let units = bytes[2..].chunks_exact(2).map(|chunk| {
+                let pair = [chunk[0], chunk[1]];
+                if little { u16::from_le_bytes(pair) } else { u16::from_be_bytes(pair) }
+            }).collect::<Vec<_>>();
+            String::from_utf16(&units).map_err(|_| AgentError::new(ErrorKind::InvalidOutput, "invalid UTF-16 output"))?
+        } else {
+            let body = if let Some(body) = bytes.strip_prefix(&[0xef, 0xbb, 0xbf]) {
+                result.encoding = "utf-8-bom".into();
+                body
+            } else {
+                bytes
+            };
+            std::str::from_utf8(body)
+                .map_err(|_| AgentError::new(ErrorKind::InvalidOutput, "invalid UTF-8 output"))?
+                .to_owned()
+        };
+        if text.trim().is_empty() {
+            return Err(AgentError::new(ErrorKind::InvalidOutput, "empty stdout"));
+        }
+        let value: Value = serde_json::from_str(&text).map_err(|error| {
+            AgentError::new(ErrorKind::InvalidOutput, format!("invalid single JSON envelope at line {}, column {}", error.line(), error.column()))
+        })?;
+        let status = value.get("status").and_then(Value::as_str)
+            .ok_or_else(|| AgentError::new(ErrorKind::InvalidOutput, "missing or non-string terminal status"))?;
+        if !["SUCCESS", "ERROR", "CANCELED", "INTERRUPTED", "INVALID", "WAITING", "RUNNING"].contains(&status) {
+            return Err(AgentError::new(ErrorKind::InvalidOutput, "unrecognized terminal status"));
+        }
+        result.terminal_status = Some(status.to_owned());
+        result.input_tokens = value.pointer("/usage/input_tokens").and_then(Value::as_u64);
+        result.output_tokens = value.pointer("/usage/output_tokens").and_then(Value::as_u64);
+        result.response_bytes = value.get("response").and_then(Value::as_str).map(str::len);
+        match status {
+            "SUCCESS" => {
+                let response = value.get("response").and_then(Value::as_str).ok_or_else(|| AgentError::new(ErrorKind::InvalidOutput, "SUCCESS without a string response"))?;
+                if response.trim().is_empty() || response.len() > 1024 * 1024 {
+                    return Err(AgentError::new(ErrorKind::InvalidOutput, "SUCCESS with empty or oversized response"));
+                }
+                Ok(())
+            }
+            "ERROR" => Err(process::classify_failure(value.get("error").and_then(Value::as_str).unwrap_or_default())),
+            "WAITING" => Err(AgentError::new(ErrorKind::PolicyDenied, "provider waiting for input or approval")),
+            "RUNNING" => Err(AgentError::new(ErrorKind::InvalidOutput, "provider did not reach a terminal result")),
+            "CANCELED" | "INTERRUPTED" => Err(AgentError::new(ErrorKind::Failed, "provider run canceled or interrupted")),
+            _ => Err(AgentError::new(ErrorKind::InvalidOutput, "provider returned invalid state")),
+        }
+    })();
+    result.error = parsed.err();
+    result
 }
 
 impl AgentAdapter for Antigravity {
@@ -60,40 +110,25 @@ impl AgentAdapter for Antigravity {
         true
     }
 
+    fn human_handoff_only(&self) -> bool {
+        true
+    }
+
+    fn diagnose_response(&self, bytes: &[u8]) -> AgentOutcome<ResponseDiagnostic> {
+        Ok(diagnose(bytes))
+    }
+
     fn list_models(&self, exe: &Executable, cwd: &Path) -> AgentOutcome<Vec<Model>> {
         parse_models(&list_command(exe, cwd, &["models"])?)
     }
 
-    fn execute(&self, exe: &Executable, request: &AgentRequest) -> AgentOutcome<AgentResult> {
-        validate_request(self, request)?;
-        let mut args = vec![
-            "-p".to_owned(),
-            request.prompt.clone(),
-            "--output-format".to_owned(),
-            "json".to_owned(),
-            "--model".to_owned(),
-            request.model.clone(),
-            "--mode".to_owned(),
-            "plan".to_owned(),
-            "--sandbox".to_owned(),
-            "--print-timeout".to_owned(),
-            format!("{}s", request.timeout_seconds),
-        ];
-        if let Some(effort) = request.effort.as_deref() {
-            if ["low", "medium", "high", "xhigh", "max"].contains(&effort) {
-                args.extend(["--effort".to_owned(), effort.to_owned()]);
-            }
-        }
-        normalize(
-            process::run(
-                &exe.path,
-                &request.workspace,
-                &args,
-                None,
-                Duration::from_secs(request.timeout_seconds),
-            )?,
-            request,
-        )
+    fn execute(&self, _exe: &Executable, _request: &AgentRequest) -> AgentOutcome<AgentResult> {
+        // Official FAQ variants are inconsistent about consumer-plan orchestration.
+        // Keep this adapter discovery/advisory-only until scope is unambiguously authorized.
+        Err(AgentError::new(
+            ErrorKind::PolicyDenied,
+            "Antigravity requires direct human handoff; no automatic CLI invocation",
+        ))
     }
 }
 
@@ -115,34 +150,36 @@ mod tests {
     }
 
     #[test]
-    fn normalizes_json_envelope_with_usage() {
-        let request = AgentRequest {
-            schema_version: SCHEMA_VERSION,
-            run_id: "r1".into(),
-            task_id: "t1".into(),
-            role: Role::Reviewer,
-            model: "gemini-4-neon-low".into(),
-            effort: None,
-            permission: Permission::ProviderNativeReview,
-            workspace: std::env::temp_dir(),
-            prompt: "Reply OK".into(),
-            timeout_seconds: 30,
-        };
-        let output = process::Output {
-            success: true,
-            stdout: r#"{"conversation_id":"conv-1","status":"SUCCESS","response":"OK\n","usage":{"input_tokens":100,"output_tokens":12}}"#.into(),
-            stderr: String::new(),
-            elapsed_ms: 42,
-        };
-        let result = normalize(output, &request).unwrap();
-        assert_eq!(result.session_id.as_deref(), Some("conv-1"));
+    fn offline_diagnostics_report_shape_and_usage_without_private_text() {
+        let bytes = br#"{"conversation_id":"private-id","status":"SUCCESS","response":"private text","usage":{"input_tokens":100,"output_tokens":12}}"#;
+        let result = diagnose(bytes);
+        assert!(result.error.is_none());
         assert_eq!(result.input_tokens, Some(100));
         assert_eq!(result.output_tokens, Some(12));
+        assert_eq!(result.response_bytes, Some(12));
+        let json = serde_json::to_string(&result).unwrap();
+        assert!(!json.contains("private-id"));
+        assert!(!json.contains("private text"));
+    }
+
+    #[test]
+    fn diagnostics_handle_powershell_encoding_and_fail_closed() {
+        let mut bytes = vec![0xff, 0xfe];
+        bytes.extend(r#"{"status":"SUCCESS","response":"OK"}"#.encode_utf16().flat_map(u16::to_le_bytes));
+        let result = diagnose(&bytes);
+        assert!(result.error.is_none());
+        assert_eq!(result.encoding, "utf-16le");
+        assert_eq!(diagnose(b"").error.unwrap().kind, ErrorKind::InvalidOutput);
+        assert_eq!(diagnose(br#"{"status":"SUCCESS","response":""}"#).error.unwrap().kind, ErrorKind::InvalidOutput);
+        assert_eq!(diagnose(br#"{"status":"ERROR","error":"rate limit private-id"}"#).error.unwrap().kind, ErrorKind::QuotaExhausted);
+        assert_eq!(diagnose(br#"{"status":"WAITING"}"#).error.unwrap().kind, ErrorKind::PolicyDenied);
+        assert!(diagnose(b"banner\n{}").error.is_some());
     }
 
     #[test]
     fn manual_default_is_explicit() {
         assert!(Antigravity.manual_by_default());
+        assert!(Antigravity.human_handoff_only());
         assert!(!Antigravity
             .permissions()
             .contains(&Permission::WorkspaceWrite));
