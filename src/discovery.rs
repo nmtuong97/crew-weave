@@ -64,6 +64,7 @@ fn search_dirs(project: &Path) -> Vec<PathBuf> {
             home.join(".npm-global").join("bin"),
             home.join("scoop").join("shims"),
             home.join("AppData").join("Roaming").join("npm"),
+            home.join(".qoder").join("bin").join("qodercli"),
         ]);
     }
     if let Some(local) = std::env::var_os("LOCALAPPDATA") {
