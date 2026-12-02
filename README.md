@@ -13,6 +13,8 @@ CrewWeave is a local-first, provider-agnostic AI team orchestration runtime writ
 
 ## Status
 
+**Development integration baseline — not production accepted.** PR #1 is merged; independent review found unresolved safety and correctness issues. Do not enable unattended live production or treat green CI as release approval. See the [step-by-step completion plan](docs/PROJECT_COMPLETION_PLAN.md) for current review dispositions, required safety closure and ADEL/MBC/ARE/FEM implementation stages.
+
 **Windows-first product candidate (Windows x64).** The source implements offline discovery, Qoder native CLI v1.1.103 integration (verified on Windows x64), optional/discovery-only adapters, heuristic model recommendation, a deterministic mock workflow, opt-in live report generation, checkpointing and human acceptance. macOS and Linux CI jobs remain compatibility checks, not supported release targets. Unsupported CLIs are detected but never executed.
 
 ## Quick start

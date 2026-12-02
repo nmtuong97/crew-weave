@@ -8,6 +8,8 @@ CrewWeave là runtime điều phối đội ngũ AI local-first, độc lập nh
 
 ## Trạng thái
 
+**Nền tảng phát triển sau merge PR #1 — chưa nghiệm thu production.** Các finding an toàn và tính đúng đắn từ independent review vẫn cần xử lý. Không vận hành live không giám sát hoặc coi CI xanh là phê duyệt phát hành. Xem [kế hoạch hoàn thiện từng bước](docs/PROJECT_COMPLETION_PLAN.md) và các giai đoạn ADEL/MBC/ARE/FEM.
+
 **Ứng viên sản phẩm cho Windows x64 (chưa phát hành chính thức).** Đã có mã triển khai discovery, tích hợp Qoder native CLI v1.1.103 đã kiểm chứng trên Windows x64, các adapter tùy chọn/chỉ-phát-hiện, định tuyến theo heuristic, mock end-to-end, chạy live có phê duyệt, lưu checkpoint và nghiệm thu thủ công. CI trên macOS/Linux chỉ để kiểm tra tương thích mã nguồn, không phải nền tảng hỗ trợ phát hành. CLI chưa có adapter chỉ được phát hiện.
 
 ## Bắt đầu

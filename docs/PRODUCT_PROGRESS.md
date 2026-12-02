@@ -1,5 +1,7 @@
 # Product completion progress ledger
 
+> **Historical implementation ledger.** PR #1 was integrated into main as 0900bc8. The PASS/FIXED entries below are previous implementation claims, not independent closure. Independent Review 2 returned CHANGES_REQUESTED at b769615; see [Project Completion Plan](PROJECT_COMPLETION_PLAN.md), section 4, for the canonical original IDs and current verified dispositions. Use the new plan for subsequent implementation and append exact evidence without rewriting historical results.
+
 Master goal: [WINDOWS_PRODUCT_COMPLETION_GOAL.md](WINDOWS_PRODUCT_COMPLETION_GOAL.md)
 Target platform: Windows x64 (`x86_64-pc-windows-msvc`)
 Integration branch: `feat/technical-mvp`

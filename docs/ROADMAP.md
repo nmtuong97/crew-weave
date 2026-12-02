@@ -4,6 +4,10 @@
 
 [Master implementation GOAL](WINDOWS_PRODUCT_COMPLETION_GOAL.md) is the active implementation and acceptance specification. Earlier local GOALs remain historical evidence; their macOS acceptance requirements are superseded.
 
+## Integrated delivery plan
+
+[Project Completion Plan](PROJECT_COMPLETION_PLAN.md) is the dependency-ordered post-merge implementation plan, including the original Windows acceptance gates, consolidated independent review findings and all four proposed adaptive extensions (IT-01–IT-78). Work from latest main using focused follow-up branches. The existing Master GOAL remains the core acceptance specification.
+
 ## Current baseline
 
 **Integration baseline, not a production release.** The maintainer authorized bringing PR #1 into main to consolidate development. Independent Review 2 at b769615 returned CHANGES_REQUESTED (1 original finding verified fixed, 15 partial, 2 open; six new findings). Its unresolved authorization, artifact, quality and runtime safety findings are not closed by integration or green CI. Do not enable unattended live production or publish a release until applicable acceptance gates and independent verification pass.
