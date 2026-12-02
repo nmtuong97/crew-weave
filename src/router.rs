@@ -269,8 +269,27 @@ mod tests {
             scanned_at: discovery::now(),
             providers: vec![human],
         };
-        assert!(rank(&inventory, Role::Manager, &[], &[], Permission::ReadOnly, true, true, None).is_empty());
-        let candidates = rank(&inventory, Role::Architect, &[], &[], Permission::ReadOnly, true, true, None);
+        assert!(rank(
+            &inventory,
+            Role::Manager,
+            &[],
+            &[],
+            Permission::ReadOnly,
+            true,
+            true,
+            None
+        )
+        .is_empty());
+        let candidates = rank(
+            &inventory,
+            Role::Architect,
+            &[],
+            &[],
+            Permission::ReadOnly,
+            true,
+            true,
+            None,
+        );
         assert_eq!(candidates.len(), 1);
         assert!(candidates[0].rationale.contains("human handoff only"));
     }

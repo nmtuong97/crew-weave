@@ -215,7 +215,10 @@ pub trait AgentAdapter: Send + Sync {
         false
     }
     fn diagnose_response(&self, _bytes: &[u8]) -> AgentOutcome<ResponseDiagnostic> {
-        Err(AgentError::new(ErrorKind::Unsupported, "offline response diagnostics unavailable for this adapter"))
+        Err(AgentError::new(
+            ErrorKind::Unsupported,
+            "offline response diagnostics unavailable for this adapter",
+        ))
     }
     fn list_models(&self, exe: &Executable, cwd: &std::path::Path) -> AgentOutcome<Vec<Model>>;
     fn inspect(&self, exe: &Executable, cwd: &std::path::Path) -> AgentOutcome<ModelMetadata> {

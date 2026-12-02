@@ -39,9 +39,13 @@ impl Policy {
     pub fn validate_registry(&self, registry: &Registry) -> io::Result<()> {
         self.validate()?;
         for id in &self.approved_providers {
-            let adapter = registry.by_id(id).ok_or_else(|| store::invalid("approved adapter must be explicitly registered"))?;
+            let adapter = registry
+                .by_id(id)
+                .ok_or_else(|| store::invalid("approved adapter must be explicitly registered"))?;
             if adapter.human_handoff_only() {
-                return Err(store::invalid(&format!("{id} requires human handoff; automated runs are disabled for this adapter")));
+                return Err(store::invalid(&format!(
+                    "{id} requires human handoff; automated runs are disabled for this adapter"
+                )));
             }
         }
         Ok(())
@@ -734,7 +738,15 @@ mod tests {
         policy.approved_providers = vec!["antigravity".into()];
         policy.native_review = true;
         policy.allow_manual = true;
-        let error = create(&Registry::default(), &layout, &project, "goal", policy, &inventory).unwrap_err();
+        let error = create(
+            &Registry::default(),
+            &layout,
+            &project,
+            "goal",
+            policy,
+            &inventory,
+        )
+        .unwrap_err();
         assert!(error.to_string().contains("requires human handoff"));
         assert_eq!(fs::read_dir(&layout.runs).unwrap().count(), 0);
     }

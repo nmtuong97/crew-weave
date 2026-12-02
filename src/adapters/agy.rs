@@ -35,19 +35,33 @@ fn diagnose(bytes: &[u8]) -> ResponseDiagnostic {
     };
     let parsed = (|| -> AgentOutcome<()> {
         if bytes.len() > process::OUTPUT_LIMIT {
-            return Err(AgentError::new(ErrorKind::InvalidOutput, "output exceeds diagnostic byte limit"));
+            return Err(AgentError::new(
+                ErrorKind::InvalidOutput,
+                "output exceeds diagnostic byte limit",
+            ));
         }
         let text = if bytes.starts_with(&[0xff, 0xfe]) || bytes.starts_with(&[0xfe, 0xff]) {
             let little = bytes.starts_with(&[0xff, 0xfe]);
             result.encoding = if little { "utf-16le" } else { "utf-16be" }.into();
-            if (bytes.len() - 2) % 2 != 0 {
-                return Err(AgentError::new(ErrorKind::InvalidOutput, "incomplete UTF-16 code unit"));
+            let (pairs, remainder) = bytes[2..].as_chunks::<2>();
+            if !remainder.is_empty() {
+                return Err(AgentError::new(
+                    ErrorKind::InvalidOutput,
+                    "incomplete UTF-16 code unit",
+                ));
             }
-            let units = bytes[2..].chunks_exact(2).map(|chunk| {
-                let pair = [chunk[0], chunk[1]];
-                if little { u16::from_le_bytes(pair) } else { u16::from_be_bytes(pair) }
-            }).collect::<Vec<_>>();
-            String::from_utf16(&units).map_err(|_| AgentError::new(ErrorKind::InvalidOutput, "invalid UTF-16 output"))?
+            let units = pairs
+                .iter()
+                .map(|&pair| {
+                    if little {
+                        u16::from_le_bytes(pair)
+                    } else {
+                        u16::from_be_bytes(pair)
+                    }
+                })
+                .collect::<Vec<_>>();
+            String::from_utf16(&units)
+                .map_err(|_| AgentError::new(ErrorKind::InvalidOutput, "invalid UTF-16 output"))?
         } else {
             let body = if let Some(body) = bytes.strip_prefix(&[0xef, 0xbb, 0xbf]) {
                 result.encoding = "utf-8-bom".into();
@@ -63,30 +77,84 @@ fn diagnose(bytes: &[u8]) -> ResponseDiagnostic {
             return Err(AgentError::new(ErrorKind::InvalidOutput, "empty stdout"));
         }
         let value: Value = serde_json::from_str(&text).map_err(|error| {
-            AgentError::new(ErrorKind::InvalidOutput, format!("invalid single JSON envelope at line {}, column {}", error.line(), error.column()))
+            AgentError::new(
+                ErrorKind::InvalidOutput,
+                format!(
+                    "invalid single JSON envelope at line {}, column {}",
+                    error.line(),
+                    error.column()
+                ),
+            )
         })?;
-        let status = value.get("status").and_then(Value::as_str)
-            .ok_or_else(|| AgentError::new(ErrorKind::InvalidOutput, "missing or non-string terminal status"))?;
-        if !["SUCCESS", "ERROR", "CANCELED", "INTERRUPTED", "INVALID", "WAITING", "RUNNING"].contains(&status) {
-            return Err(AgentError::new(ErrorKind::InvalidOutput, "unrecognized terminal status"));
+        let status = value.get("status").and_then(Value::as_str).ok_or_else(|| {
+            AgentError::new(
+                ErrorKind::InvalidOutput,
+                "missing or non-string terminal status",
+            )
+        })?;
+        if ![
+            "SUCCESS",
+            "ERROR",
+            "CANCELED",
+            "INTERRUPTED",
+            "INVALID",
+            "WAITING",
+            "RUNNING",
+        ]
+        .contains(&status)
+        {
+            return Err(AgentError::new(
+                ErrorKind::InvalidOutput,
+                "unrecognized terminal status",
+            ));
         }
         result.terminal_status = Some(status.to_owned());
         result.input_tokens = value.pointer("/usage/input_tokens").and_then(Value::as_u64);
-        result.output_tokens = value.pointer("/usage/output_tokens").and_then(Value::as_u64);
+        result.output_tokens = value
+            .pointer("/usage/output_tokens")
+            .and_then(Value::as_u64);
         result.response_bytes = value.get("response").and_then(Value::as_str).map(str::len);
         match status {
             "SUCCESS" => {
-                let response = value.get("response").and_then(Value::as_str).ok_or_else(|| AgentError::new(ErrorKind::InvalidOutput, "SUCCESS without a string response"))?;
+                let response = value
+                    .get("response")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| {
+                        AgentError::new(
+                            ErrorKind::InvalidOutput,
+                            "SUCCESS without a string response",
+                        )
+                    })?;
                 if response.trim().is_empty() || response.len() > 1024 * 1024 {
-                    return Err(AgentError::new(ErrorKind::InvalidOutput, "SUCCESS with empty or oversized response"));
+                    return Err(AgentError::new(
+                        ErrorKind::InvalidOutput,
+                        "SUCCESS with empty or oversized response",
+                    ));
                 }
                 Ok(())
             }
-            "ERROR" => Err(process::classify_failure(value.get("error").and_then(Value::as_str).unwrap_or_default())),
-            "WAITING" => Err(AgentError::new(ErrorKind::PolicyDenied, "provider waiting for input or approval")),
-            "RUNNING" => Err(AgentError::new(ErrorKind::InvalidOutput, "provider did not reach a terminal result")),
-            "CANCELED" | "INTERRUPTED" => Err(AgentError::new(ErrorKind::Failed, "provider run canceled or interrupted")),
-            _ => Err(AgentError::new(ErrorKind::InvalidOutput, "provider returned invalid state")),
+            "ERROR" => Err(process::classify_failure(
+                value
+                    .get("error")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default(),
+            )),
+            "WAITING" => Err(AgentError::new(
+                ErrorKind::PolicyDenied,
+                "provider waiting for input or approval",
+            )),
+            "RUNNING" => Err(AgentError::new(
+                ErrorKind::InvalidOutput,
+                "provider did not reach a terminal result",
+            )),
+            "CANCELED" | "INTERRUPTED" => Err(AgentError::new(
+                ErrorKind::Failed,
+                "provider run canceled or interrupted",
+            )),
+            _ => Err(AgentError::new(
+                ErrorKind::InvalidOutput,
+                "provider returned invalid state",
+            )),
         }
     })();
     result.error = parsed.err();
@@ -165,14 +233,33 @@ mod tests {
     #[test]
     fn diagnostics_handle_powershell_encoding_and_fail_closed() {
         let mut bytes = vec![0xff, 0xfe];
-        bytes.extend(r#"{"status":"SUCCESS","response":"OK"}"#.encode_utf16().flat_map(u16::to_le_bytes));
+        bytes.extend(
+            r#"{"status":"SUCCESS","response":"OK"}"#
+                .encode_utf16()
+                .flat_map(u16::to_le_bytes),
+        );
         let result = diagnose(&bytes);
         assert!(result.error.is_none());
         assert_eq!(result.encoding, "utf-16le");
         assert_eq!(diagnose(b"").error.unwrap().kind, ErrorKind::InvalidOutput);
-        assert_eq!(diagnose(br#"{"status":"SUCCESS","response":""}"#).error.unwrap().kind, ErrorKind::InvalidOutput);
-        assert_eq!(diagnose(br#"{"status":"ERROR","error":"rate limit private-id"}"#).error.unwrap().kind, ErrorKind::QuotaExhausted);
-        assert_eq!(diagnose(br#"{"status":"WAITING"}"#).error.unwrap().kind, ErrorKind::PolicyDenied);
+        assert_eq!(
+            diagnose(br#"{"status":"SUCCESS","response":""}"#)
+                .error
+                .unwrap()
+                .kind,
+            ErrorKind::InvalidOutput
+        );
+        assert_eq!(
+            diagnose(br#"{"status":"ERROR","error":"rate limit private-id"}"#)
+                .error
+                .unwrap()
+                .kind,
+            ErrorKind::QuotaExhausted
+        );
+        assert_eq!(
+            diagnose(br#"{"status":"WAITING"}"#).error.unwrap().kind,
+            ErrorKind::PolicyDenied
+        );
         assert!(diagnose(b"banner\n{}").error.is_some());
     }
 

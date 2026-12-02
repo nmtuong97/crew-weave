@@ -217,7 +217,10 @@ pub fn scan(
                     ));
                 }
                 if !unchanged(&provider.executable) {
-                    return Err(AgentError::new(ErrorKind::PolicyDenied, "executable changed; review its path and rescan"));
+                    return Err(AgentError::new(
+                        ErrorKind::PolicyDenied,
+                        "executable changed; review its path and rescan",
+                    ));
                 }
                 // Probe from a neutral directory, not the project: avoid project hooks.
                 struct ProbeDirectory(PathBuf);
@@ -312,11 +315,16 @@ mod tests {
 
     #[test]
     fn native_executable_is_preferred_to_earlier_windows_shim() {
-        let root = std::env::temp_dir().join(format!("crewweave-native-test-{}", crate::store::unique_id()));
+        let root = std::env::temp_dir().join(format!(
+            "crewweave-native-test-{}",
+            crate::store::unique_id()
+        ));
         fs::create_dir(&root).unwrap();
         struct Cleanup(PathBuf);
         impl Drop for Cleanup {
-            fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); }
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.0);
+            }
         }
         let _cleanup = Cleanup(root.clone());
         let shim_dir = root.join("shim");
