@@ -1,13 +1,20 @@
 //! Durable sequential plan -> work -> review workflow.
 use crate::adapters::{self, Registry};
+use crate::budget;
 use crate::contracts::*;
 use crate::discovery;
+use crate::gateway::{self, GatewayRequest};
 use crate::project::Project;
 use crate::router::{self, Candidate};
 use crate::store::{self, Layout, RunLock};
+use crate::team::{self, TeamProposal};
 use serde::{Deserialize, Serialize};
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+
+fn default_campaign_id() -> String {
+    "default".to_owned()
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Policy {
@@ -17,6 +24,8 @@ pub struct Policy {
     pub allow_manual: bool,
     pub max_calls: u32,
     pub timeout_seconds: u64,
+    #[serde(default = "default_campaign_id")]
+    pub campaign_id: String,
 }
 
 impl Policy {
@@ -70,6 +79,12 @@ pub struct Evidence {
     pub elapsed_ms: u128,
     pub input_tokens: Option<u64>,
     pub output_tokens: Option<u64>,
+    #[serde(default)]
+    pub attested_model: Option<String>,
+    #[serde(default)]
+    pub usage_valid: bool,
+    #[serde(default)]
+    pub usage_provenance: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -328,6 +343,7 @@ fn prompt(dir: &Path, state: &RunState, index: usize) -> io::Result<String> {
     Ok(text)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn invoke(
     registry: &Registry,
     layout: &Layout,
@@ -335,88 +351,30 @@ fn invoke(
     index: usize,
     candidate: &Candidate,
     inventory: &Inventory,
+    disabled: &[String],
+    team: &TeamProposal,
+    context_digest: &str,
     instruction: String,
 ) -> AgentOutcome<AgentResult> {
     let task = &state.tasks[index];
-    // Native-review providers have no CrewWeave-enforced read-only sandbox.
-    // Use a separate temporary working directory and only the bounded prompt.
-    struct NativeWorkspace(PathBuf);
-    impl Drop for NativeWorkspace {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
-    let native = if candidate.permission == Permission::ProviderNativeReview {
-        let path = std::env::temp_dir().join(format!("crewweave-native-{}", store::unique_id()));
-        std::fs::create_dir(&path).map_err(|_| {
-            AgentError::new(ErrorKind::PolicyDenied, "cannot prepare native workspace")
-        })?;
-        Some(NativeWorkspace(path))
-    } else {
-        None
-    };
-    let workspace = native
-        .as_ref()
-        .map_or_else(|| layout.project.clone(), |temp| temp.0.clone());
-    let request = AgentRequest {
-        schema_version: SCHEMA_VERSION,
-        run_id: state.id.clone(),
-        task_id: task.id.clone(),
+    gateway::execute_inference(GatewayRequest {
+        registry,
+        layout,
+        run_id: &state.id,
+        task_id: &task.id,
+        attempt: task.attempts,
         role: task.role,
-        workspace,
+        required_capabilities: &[],
+        goal: &state.goal,
+        context_scope_digest: context_digest,
+        team,
+        policy: &state.policy,
+        inventory,
+        disabled_providers: disabled,
+        candidate,
         prompt: instruction,
-        model: candidate.model.clone(),
-        effort: candidate.effort.clone(),
-        permission: candidate.permission,
         timeout_seconds: state.policy.timeout_seconds,
-    };
-    if state.policy.mock {
-        let adapter = adapters::Mock;
-        return adapter.execute(
-            &Executable {
-                path: PathBuf::new(),
-                bytes: 0,
-                modified_ns: 0,
-            },
-            &request,
-        );
-    }
-    if !state
-        .policy
-        .approved_providers
-        .contains(&candidate.provider)
-    {
-        return Err(AgentError::new(
-            ErrorKind::PolicyDenied,
-            "provider was not approved",
-        ));
-    }
-    let adapter = registry
-        .by_id(&candidate.provider)
-        .ok_or_else(|| AgentError::new(ErrorKind::Unsupported, "adapter no longer registered"))?;
-    let provider = inventory
-        .providers
-        .iter()
-        .find(|provider| provider.id == candidate.provider)
-        .ok_or_else(|| AgentError::new(ErrorKind::Unavailable, "provider disappeared"))?;
-    if provider.status != DiscoveryStatus::Verified
-        || !discovery::unchanged(&provider.executable)
-        || !discovery::launchable(&provider.executable)
-        || !provider
-            .models
-            .iter()
-            .any(|model| model.id == candidate.model)
-        || adapter.human_handoff_only()
-        || !adapter.permissions().contains(&request.permission)
-        || (adapter.manual_by_default() && !state.policy.allow_manual)
-        || (request.permission == Permission::ProviderNativeReview && !state.policy.native_review)
-    {
-        return Err(AgentError::new(
-            ErrorKind::PolicyDenied,
-            "provider changed or no longer eligible; re-scan",
-        ));
-    }
-    adapter.execute(&provider.executable, &request)
+    })
 }
 
 pub fn load(layout: &Layout, id: &str) -> io::Result<RunState> {
@@ -424,6 +382,53 @@ pub fn load(layout: &Layout, id: &str) -> io::Result<RunState> {
     let state: RunState = store::read_json(&dir.join("state.json"))?;
     state.validate(id)?;
     Ok(state)
+}
+
+fn resolve_team_and_authorize(
+    layout: &Layout,
+    project: &Project,
+    goal: &str,
+    policy: &Policy,
+) -> io::Result<(TeamProposal, String)> {
+    let context_digest = gateway::context_scope_digest(&project.domain, &project.signals);
+    if policy.mock {
+        let team = team::propose(project, Some(goal), policy.max_calls);
+        team::validate(&team)?;
+        return Ok((team, context_digest));
+    }
+    let team = team::load_proposal(layout).map_err(|_| {
+        store::invalid(
+            "live run requires a saved, approved team proposal (run `crewweave team approve --yes --live ...`)",
+        )
+    })?;
+    if !team::is_approved(layout, &team) {
+        return Err(store::invalid(
+            "live run blocked: team proposal is not approved or has changed",
+        ));
+    }
+    let scope_digest = team::execution_scope_digest(
+        goal,
+        &team.proposal_digest,
+        &policy.approved_providers,
+        policy.native_review,
+        policy.allow_manual,
+        policy.timeout_seconds,
+        &policy.campaign_id,
+        policy.max_calls,
+        &context_digest,
+    );
+    if !team::is_execution_approved(
+        layout,
+        &scope_digest,
+        &team.proposal_digest,
+        &policy.campaign_id,
+    ) {
+        return Err(store::invalid(
+            "live run blocked: execution scope is not approved or scope changed",
+        ));
+    }
+    budget::ensure_campaign(layout, &policy.campaign_id, policy.max_calls, None)?;
+    Ok((team, context_digest))
 }
 
 pub fn create(
@@ -435,6 +440,7 @@ pub fn create(
     inventory: &Inventory,
 ) -> io::Result<RunState> {
     policy.validate_registry(registry)?;
+    let (team, context_digest) = resolve_team_and_authorize(layout, project, goal, &policy)?;
     let mut state = RunState::new(project, goal, policy)?;
     let dir = layout.run_dir(&state.id, true)?;
     let _lock = RunLock::acquire(&dir, false)?;
@@ -446,6 +452,8 @@ pub fn create(
         &mut state,
         inventory,
         &project.disabled_providers,
+        &team,
+        &context_digest,
         false,
     )?;
     Ok(state)
@@ -469,6 +477,8 @@ pub fn resume(
     if &state.policy != confirmed_policy {
         return Err(store::invalid("resume must explicitly confirm the original run policy, including live permissions and budget"));
     }
+    let (team, context_digest) =
+        resolve_team_and_authorize(layout, project, &state.goal, &state.policy)?;
     for task in &mut state.tasks {
         if task.status == TaskStatus::Running {
             task.status = TaskStatus::Blocked;
@@ -476,6 +486,12 @@ pub fn resume(
                 ErrorKind::Failed,
                 "interrupted; verify the old process stopped before retry",
             ));
+            let _ = budget::mark_interrupted(
+                layout,
+                &state.policy.campaign_id,
+                &state.id,
+                &format!("{}:{}", task.id, task.attempts),
+            );
         }
     }
     save(&dir, &mut state)?;
@@ -486,11 +502,14 @@ pub fn resume(
         &mut state,
         inventory,
         &project.disabled_providers,
+        &team,
+        &context_digest,
         retry,
     )?;
     Ok(state)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn advance(
     registry: &Registry,
     layout: &Layout,
@@ -498,6 +517,8 @@ fn advance(
     state: &mut RunState,
     inventory: &Inventory,
     disabled: &[String],
+    team: &TeamProposal,
+    context_digest: &str,
     retry: bool,
 ) -> io::Result<()> {
     for index in 0..state.tasks.len() {
@@ -546,6 +567,9 @@ fn advance(
             index,
             &candidate,
             inventory,
+            disabled,
+            team,
+            context_digest,
             instruction,
         ) {
             Ok(result) => {
@@ -568,6 +592,9 @@ fn advance(
                     elapsed_ms: result.elapsed_ms,
                     input_tokens: result.input_tokens,
                     output_tokens: result.output_tokens,
+                    attested_model: result.attested_model,
+                    usage_valid: result.usage_valid,
+                    usage_provenance: result.usage_provenance,
                 });
                 state.tasks[index].status = TaskStatus::Submitted;
                 save(dir, state)?;
@@ -639,6 +666,7 @@ pub fn accept(layout: &Layout, id: &str) -> io::Result<RunState> {
 mod tests {
     use super::*;
     use std::fs;
+    use std::path::PathBuf;
 
     struct Temp(PathBuf);
     impl Temp {
@@ -670,6 +698,7 @@ mod tests {
             allow_manual: false,
             max_calls: 3,
             timeout_seconds: 10,
+            campaign_id: "default".into(),
         };
         (temp, layout, project, inventory, policy)
     }
@@ -756,6 +785,29 @@ mod tests {
         let (_temp, layout, project, inventory, mut policy) = fixture();
         policy.mock = false;
         policy.approved_providers = vec!["codex".into()];
+        let team = team::propose(&project, Some("goal"), policy.max_calls);
+        team::save_proposal(&layout, &team).unwrap();
+        team::approve(&layout, &team, "test").unwrap();
+        let ctx = gateway::context_scope_digest(&project.domain, &project.signals);
+        let scope = team::execution_scope_digest(
+            "goal",
+            &team.proposal_digest,
+            &policy.approved_providers,
+            policy.native_review,
+            policy.allow_manual,
+            policy.timeout_seconds,
+            &policy.campaign_id,
+            policy.max_calls,
+            &ctx,
+        );
+        team::approve_execution(
+            &layout,
+            &scope,
+            &team.proposal_digest,
+            &policy.campaign_id,
+            "test",
+        )
+        .unwrap();
         let state = create(
             &Registry::default(),
             &layout,

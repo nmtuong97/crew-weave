@@ -10,6 +10,8 @@ use std::path::PathBuf;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RunEvent {
     pub schema_version: u32,
+    #[serde(default)]
+    pub event_id: String,
     pub timestamp: u64,
     pub run_id: String,
     pub event: String,
@@ -46,10 +48,26 @@ pub struct QueueState {
 }
 
 pub fn append_event(layout: &Layout, run_id: &str, event: &str, detail: &str) -> io::Result<()> {
+    let event_id = store::unique_id();
+    append_event_idempotent(layout, run_id, &event_id, event, detail)
+}
+
+pub fn append_event_idempotent(
+    layout: &Layout,
+    run_id: &str,
+    event_id: &str,
+    event: &str,
+    detail: &str,
+) -> io::Result<()> {
+    let existing = read_events(layout, run_id)?;
+    if !event_id.is_empty() && existing.iter().any(|e| e.event_id == event_id) {
+        return Ok(());
+    }
     let dir = layout.run_dir(run_id, false)?;
     let path = dir.join("events.jsonl");
     let rec = RunEvent {
         schema_version: SCHEMA_VERSION,
+        event_id: event_id.to_owned(),
         timestamp: discovery::now(),
         run_id: run_id.to_owned(),
         event: event.to_owned(),

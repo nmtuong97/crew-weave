@@ -54,6 +54,16 @@ pub struct TeamApproval {
     pub budget_calls: u32,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExecutionApproval {
+    pub schema_version: u32,
+    pub scope_digest: String,
+    pub team_digest: String,
+    pub campaign_id: String,
+    pub approved_at: u64,
+    pub approved_by: String,
+}
+
 fn valid_role_id(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= 64
@@ -283,6 +293,78 @@ pub fn proposal_path(layout: &Layout) -> std::path::PathBuf {
 
 pub fn approval_path(layout: &Layout) -> std::path::PathBuf {
     layout.local.join("team_approval.json")
+}
+
+pub fn execution_approval_path(layout: &Layout) -> std::path::PathBuf {
+    layout.local.join("execution_approval.json")
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn execution_scope_digest(
+    goal: &str,
+    team_digest: &str,
+    approved_providers: &[String],
+    native_review: bool,
+    allow_manual: bool,
+    timeout_seconds: u64,
+    campaign_id: &str,
+    max_calls: u32,
+    context_scope_digest: &str,
+) -> String {
+    let mut providers = approved_providers.to_vec();
+    providers.sort();
+    let payload = serde_json::json!({
+        "schema_version": SCHEMA_VERSION,
+        "goal": goal,
+        "team_digest": team_digest,
+        "approved_providers": providers,
+        "native_review": native_review,
+        "allow_manual": allow_manual,
+        "timeout_seconds": timeout_seconds,
+        "campaign_id": campaign_id,
+        "max_calls": max_calls,
+        "context_scope_digest": context_scope_digest,
+    });
+    let bytes = serde_json::to_vec(&payload).unwrap_or_default();
+    store::digest(&bytes)
+}
+
+pub fn approve_execution(
+    layout: &Layout,
+    scope_digest: &str,
+    team_digest: &str,
+    campaign_id: &str,
+    approved_by: &str,
+) -> io::Result<ExecutionApproval> {
+    if scope_digest.trim().is_empty() || team_digest.trim().is_empty() {
+        return Err(store::invalid("execution approval requires valid digests"));
+    }
+    let approval = ExecutionApproval {
+        schema_version: SCHEMA_VERSION,
+        scope_digest: scope_digest.to_owned(),
+        team_digest: team_digest.to_owned(),
+        campaign_id: campaign_id.to_owned(),
+        approved_at: discovery::now(),
+        approved_by: approved_by.to_owned(),
+    };
+    store::write_json(&execution_approval_path(layout), &approval)?;
+    Ok(approval)
+}
+
+pub fn is_execution_approved(
+    layout: &Layout,
+    scope_digest: &str,
+    team_digest: &str,
+    campaign_id: &str,
+) -> bool {
+    let Ok(approval) = store::read_json::<ExecutionApproval>(&execution_approval_path(layout))
+    else {
+        return false;
+    };
+    approval.schema_version == SCHEMA_VERSION
+        && approval.scope_digest == scope_digest
+        && approval.team_digest == team_digest
+        && approval.campaign_id == campaign_id
 }
 
 pub fn save_proposal(layout: &Layout, proposal: &TeamProposal) -> io::Result<()> {

@@ -3,6 +3,7 @@ pub mod budget;
 pub mod contracts;
 pub mod dag;
 pub mod discovery;
+pub mod gateway;
 pub mod journal;
 pub mod ledger;
 pub mod process;

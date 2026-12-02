@@ -114,6 +114,19 @@ fn main() {
         .unwrap()
         .iter()
         .any(|p| p["id"] == "fixture" && p["status"] == "verified"));
+    let _approved = run(&[
+        "team",
+        "approve",
+        "--yes",
+        "--goal",
+        "Fixture report",
+        "--live",
+        "fixture",
+        "--adapter",
+        &registration,
+        "--native-review",
+        "--allow-manual",
+    ]);
     let state = run(&[
         "run",
         "--goal",

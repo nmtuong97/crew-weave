@@ -1,6 +1,6 @@
 use crewweave::{
-    adapters::Registry, budget, contracts::*, dag, discovery, journal, ledger, project, router,
-    runtime, store, team, workspace,
+    adapters::Registry, budget, contracts::*, dag, discovery, gateway, journal, ledger, project,
+    router, runtime, store, team, workspace,
 };
 use serde::Serialize;
 use std::path::PathBuf;
@@ -16,6 +16,7 @@ Usage:
   crewweave diagnose PROVIDER OUTPUT_FILE
   crewweave recommend [--goal "..."]
   crewweave team show|validate|approve|refresh [--goal "..."] [--max-calls N] [--yes]
+  crewweave approve-execution --goal "..." --live PROVIDERS [--max-calls N] [--campaign ID] --yes
   crewweave providers list|enable|disable [provider]
   crewweave run --goal "..." [--mock] [--dag] [--concurrency N]
   crewweave run --goal "..." --live codex,qoder --max-calls 3 [--dag]
@@ -29,7 +30,7 @@ Usage:
   crewweave rollback RUN_ID --yes
   crewweave metrics
   crewweave eval --mock
-  crewweave budget init|status [--max-calls N]
+  crewweave budget init|status [--campaign ID] [--max-calls N]
   crewweave queue add|status|pause|cancel|run [--goal "..."] [--dag] [--mock] [--max-calls N]
   crewweave --help | --version
 
@@ -61,6 +62,7 @@ struct Options {
     allow_manual: bool,
     max_calls: Option<u32>,
     timeout: Option<u64>,
+    campaign: Option<String>,
     concurrency: Option<usize>,
     dag: bool,
     bundle: Option<PathBuf>,
@@ -106,6 +108,7 @@ fn parse(args: &[String]) -> AppResult<Options> {
             }
             "--max-calls" => options.max_calls = Some(next(&mut iter)?.parse()?),
             "--timeout" => options.timeout = Some(next(&mut iter)?.parse()?),
+            "--campaign" => options.campaign = Some(next(&mut iter)?),
             "--concurrency" => options.concurrency = Some(next(&mut iter)?.parse()?),
             "--bundle" => options.bundle = Some(PathBuf::from(next(&mut iter)?)),
             "--dag" => options.dag = true,
@@ -249,6 +252,10 @@ fn policy(registry: &Registry, options: &Options) -> AppResult<runtime::Policy> 
         allow_manual: options.allow_manual,
         max_calls: options.max_calls.unwrap_or(3),
         timeout_seconds: options.timeout.unwrap_or(300),
+        campaign_id: options
+            .campaign
+            .clone()
+            .unwrap_or_else(|| "default".to_owned()),
     };
     policy.validate_registry(registry)?;
     Ok(policy)
@@ -427,9 +434,34 @@ fn execute(args: &[String]) -> AppResult<bool> {
                 }
                 team::save_proposal(&layout, &proposal)?;
                 let approval = team::approve(&layout, &proposal, "explicit local human approval")?;
+                let exec_approval = if options.live.is_some() {
+                    let pol = policy(&registry, &options)?;
+                    let ctx = gateway::context_scope_digest(&project.domain, &project.signals);
+                    let scope = team::execution_scope_digest(
+                        &proposal.goal,
+                        &proposal.proposal_digest,
+                        &pol.approved_providers,
+                        pol.native_review,
+                        pol.allow_manual,
+                        pol.timeout_seconds,
+                        &pol.campaign_id,
+                        pol.max_calls,
+                        &ctx,
+                    );
+                    Some(team::approve_execution(
+                        &layout,
+                        &scope,
+                        &proposal.proposal_digest,
+                        &pol.campaign_id,
+                        "explicit local human execution approval",
+                    )?)
+                } else {
+                    None
+                };
                 emit(&serde_json::json!({
                     "proposal": proposal,
                     "approval": approval,
+                    "execution_approval": exec_approval,
                 }))?;
                 return Ok(true);
             }
@@ -438,6 +470,49 @@ fn execute(args: &[String]) -> AppResult<bool> {
                 "approved": team::is_approved(&layout, &proposal),
                 "diff": team::diff_summary(existing.as_ref(), &proposal),
             }))?;
+        }
+        ["approve-execution"] => {
+            if !options.yes || options.live.is_none() {
+                return Err(store::invalid(
+                    "approve-execution requires --yes and --live PROVIDERS",
+                )
+                .into());
+            }
+            let pol = policy(&registry, &options)?;
+            let proposal = team::load_proposal(&layout).map_err(|_| {
+                store::invalid("approve-execution requires a saved team proposal first")
+            })?;
+            if !team::is_approved(&layout, &proposal) {
+                return Err(
+                    store::invalid("approve-execution requires an approved team proposal").into(),
+                );
+            }
+            let goal = options
+                .goal
+                .as_deref()
+                .filter(|g| !g.trim().is_empty())
+                .unwrap_or(&proposal.goal);
+            project = project::inspect(&layout.project, goal, project.disabled_providers.clone());
+            let ctx = gateway::context_scope_digest(&project.domain, &project.signals);
+            let scope = team::execution_scope_digest(
+                goal,
+                &proposal.proposal_digest,
+                &pol.approved_providers,
+                pol.native_review,
+                pol.allow_manual,
+                pol.timeout_seconds,
+                &pol.campaign_id,
+                pol.max_calls,
+                &ctx,
+            );
+            let exec_approval = team::approve_execution(
+                &layout,
+                &scope,
+                &proposal.proposal_digest,
+                &pol.campaign_id,
+                "explicit local human execution approval",
+            )?;
+            emit(&exec_approval)?;
         }
         ["providers", action @ ("enable" | "disable"), provider] => {
             if registry.by_id(provider).is_none() {
@@ -571,7 +646,8 @@ fn execute(args: &[String]) -> AppResult<bool> {
         }
         ["budget", "init"] => {
             let max_calls = options.max_calls.unwrap_or(12);
-            emit(&budget::init_campaign(&layout, "default", max_calls, None)?)?;
+            let campaign = options.campaign.as_deref().unwrap_or("default");
+            emit(&budget::init_campaign(&layout, campaign, max_calls, None)?)?;
         }
         ["budget", "status"] => {
             emit(&budget::list_campaigns(&layout)?)?;
@@ -622,6 +698,7 @@ fn execute(args: &[String]) -> AppResult<bool> {
                     allow_manual: false,
                     max_calls: item.max_calls.max(3),
                     timeout_seconds: 60,
+                    campaign_id: "default".into(),
                 };
                 let inv = Inventory {
                     schema_version: SCHEMA_VERSION,

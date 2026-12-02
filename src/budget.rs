@@ -5,7 +5,22 @@ use crate::store::{self, Layout, RunLock};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::thread;
+use std::time::{Duration, Instant};
+
+fn acquire_lock_with_retry(lock_dir: &Path) -> io::Result<RunLock> {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        match RunLock::acquire(lock_dir, false) {
+            Ok(lock) => return Ok(lock),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists && Instant::now() < deadline => {
+                thread::sleep(Duration::from_millis(15));
+            }
+            Err(e) => return Err(e),
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -72,7 +87,7 @@ pub fn init_campaign(
     }
     let path = campaign_path(layout, campaign_id)?;
     let lock_dir = campaigns_dir(layout)?;
-    let _lock = RunLock::acquire(&lock_dir, false)?;
+    let _lock = acquire_lock_with_retry(&lock_dir)?;
     if path.exists() {
         // Existing campaign budget survives restarts and new runs; never reset limit!
         return store::read_json(&path);
@@ -92,6 +107,15 @@ pub fn init_campaign(
     Ok(budget)
 }
 
+pub fn ensure_campaign(
+    layout: &Layout,
+    campaign_id: &str,
+    max_calls: u32,
+    hard_monetary_cap_usd: Option<f64>,
+) -> io::Result<CampaignBudget> {
+    init_campaign(layout, campaign_id, max_calls, hard_monetary_cap_usd)
+}
+
 pub fn load_campaign(layout: &Layout, campaign_id: &str) -> io::Result<CampaignBudget> {
     let path = campaign_path(layout, campaign_id)?;
     store::read_json(&path)
@@ -105,7 +129,7 @@ pub fn reserve(
 ) -> io::Result<String> {
     let path = campaign_path(layout, campaign_id)?;
     let lock_dir = campaigns_dir(layout)?;
-    let _lock = RunLock::acquire(&lock_dir, false)?;
+    let _lock = acquire_lock_with_retry(&lock_dir)?;
     let mut budget: CampaignBudget = store::read_json(&path)?;
     if budget.calls_reserved >= budget.max_calls {
         return Err(store::invalid(
@@ -145,7 +169,7 @@ pub fn transition(
 ) -> io::Result<CampaignBudget> {
     let path = campaign_path(layout, campaign_id)?;
     let lock_dir = campaigns_dir(layout)?;
-    let _lock = RunLock::acquire(&lock_dir, false)?;
+    let _lock = acquire_lock_with_retry(&lock_dir)?;
     let mut budget: CampaignBudget = store::read_json(&path)?;
     let Some(res) = budget
         .reservations
@@ -158,6 +182,39 @@ pub fn transition(
     budget.updated_at = discovery::now();
     store::write_json(&path, &budget)?;
     Ok(budget)
+}
+
+pub fn mark_interrupted(
+    layout: &Layout,
+    campaign_id: &str,
+    run_id: &str,
+    task_id: &str,
+) -> io::Result<()> {
+    let path = campaign_path(layout, campaign_id)?;
+    if !path.exists() {
+        return Ok(());
+    }
+    let lock_dir = campaigns_dir(layout)?;
+    let _lock = acquire_lock_with_retry(&lock_dir)?;
+    let mut budget: CampaignBudget = store::read_json(&path)?;
+    let mut changed = false;
+    for res in &mut budget.reservations {
+        if res.run_id == run_id
+            && res.task_id == task_id
+            && matches!(
+                res.state,
+                ReservationState::Reserved | ReservationState::Started
+            )
+        {
+            res.state = ReservationState::UnknownInterrupted;
+            changed = true;
+        }
+    }
+    if changed {
+        budget.updated_at = discovery::now();
+        store::write_json(&path, &budget)?;
+    }
+    Ok(())
 }
 
 pub fn list_campaigns(layout: &Layout) -> io::Result<Vec<CampaignBudget>> {

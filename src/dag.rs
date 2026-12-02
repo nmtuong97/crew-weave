@@ -1,7 +1,9 @@
 //! Adaptive Task DAG contracts, validator, and durable bounded scheduler.
-use crate::adapters::{self, Registry};
+use crate::adapters::Registry;
+use crate::budget;
 use crate::contracts::*;
 use crate::discovery;
+use crate::gateway::{self, GatewayRequest};
 use crate::project::Project;
 use crate::router::{self, Candidate};
 use crate::runtime::{Evidence, Policy};
@@ -76,6 +78,8 @@ pub struct DagRunState {
     pub goal: String,
     pub project_domain: String,
     pub team_digest: String,
+    #[serde(default)]
+    pub context_scope_digest: String,
     pub policy: Policy,
     pub concurrency: usize,
     pub calls_used: u32,
@@ -428,9 +432,47 @@ pub fn create_dag_run(
     inventory: &Inventory,
     concurrency: usize,
 ) -> io::Result<DagRunState> {
-    policy.validate()?;
-    let team_proposal = team::propose(project, Some(goal), policy.max_calls);
-    team::validate(&team_proposal)?;
+    policy.validate_registry(registry)?;
+    let context_digest = gateway::context_scope_digest(&project.domain, &project.signals);
+    let team_proposal = if policy.mock {
+        let proposal = team::propose(project, Some(goal), policy.max_calls);
+        team::validate(&proposal)?;
+        proposal
+    } else {
+        let proposal = team::load_proposal(layout).map_err(|_| {
+            store::invalid(
+                "live DAG run requires a saved, approved team proposal (run `crewweave team approve --yes --live ...`)",
+            )
+        })?;
+        if !team::is_approved(layout, &proposal) {
+            return Err(store::invalid(
+                "live DAG run blocked: team proposal is not approved or has changed",
+            ));
+        }
+        let scope_digest = team::execution_scope_digest(
+            goal,
+            &proposal.proposal_digest,
+            &policy.approved_providers,
+            policy.native_review,
+            policy.allow_manual,
+            policy.timeout_seconds,
+            &policy.campaign_id,
+            policy.max_calls,
+            &context_digest,
+        );
+        if !team::is_execution_approved(
+            layout,
+            &scope_digest,
+            &proposal.proposal_digest,
+            &policy.campaign_id,
+        ) {
+            return Err(store::invalid(
+                "live DAG run blocked: execution scope is not approved or scope changed",
+            ));
+        }
+        budget::ensure_campaign(layout, &policy.campaign_id, policy.max_calls, None)?;
+        proposal
+    };
     let graph = plan_for_project(project, &team_proposal, goal, policy.max_calls);
     validate_graph(&graph, &team_proposal, policy.max_calls)?;
 
@@ -443,7 +485,8 @@ pub fn create_dag_run(
         id,
         goal: goal.to_owned(),
         project_domain: project.domain.clone(),
-        team_digest: team_proposal.proposal_digest,
+        team_digest: team_proposal.proposal_digest.clone(),
+        context_scope_digest: context_digest,
         policy: policy.clone(),
         concurrency: concurrency.clamp(1, 4),
         calls_used: 0,
@@ -465,7 +508,16 @@ pub fn create_dag_run(
         canceled: false,
     };
     save_dag(&dir, &mut state)?;
-    advance_dag(registry, layout, &dir, &mut state, inventory, false)?;
+    advance_dag(
+        registry,
+        layout,
+        &dir,
+        &mut state,
+        &team_proposal,
+        inventory,
+        &project.disabled_providers,
+        false,
+    )?;
     Ok(state)
 }
 
@@ -480,9 +532,45 @@ pub fn resume_dag_run(
     let dir = layout.run_dir(id, false)?;
     let _lock = RunLock::acquire(&dir, recover_lock)?;
     let mut state: DagRunState = store::read_json(&dag_state_path(&dir))?;
+    state.policy.validate_registry(registry)?;
     if state.canceled {
         return Ok(state);
     }
+    let team_proposal = if state.policy.mock {
+        let p = crate::project::inspect(&layout.project, &state.goal, vec![]);
+        let t = team::propose(&p, Some(&state.goal), state.policy.max_calls);
+        team::validate(&t)?;
+        t
+    } else {
+        let proposal = team::load_proposal(layout)?;
+        if !team::is_approved(layout, &proposal) || proposal.proposal_digest != state.team_digest {
+            return Err(store::invalid(
+                "live DAG resume blocked: team proposal approval missing or changed",
+            ));
+        }
+        let scope_digest = team::execution_scope_digest(
+            &state.goal,
+            &proposal.proposal_digest,
+            &state.policy.approved_providers,
+            state.policy.native_review,
+            state.policy.allow_manual,
+            state.policy.timeout_seconds,
+            &state.policy.campaign_id,
+            state.policy.max_calls,
+            &state.context_scope_digest,
+        );
+        if !team::is_execution_approved(
+            layout,
+            &scope_digest,
+            &proposal.proposal_digest,
+            &state.policy.campaign_id,
+        ) {
+            return Err(store::invalid(
+                "live DAG resume blocked: execution approval missing or stale",
+            ));
+        }
+        proposal
+    };
     for task in &state.tasks {
         if matches!(
             task.status,
@@ -491,7 +579,16 @@ pub fn resume_dag_run(
             verified_task_artifact(&dir, task)?;
         }
     }
-    advance_dag(registry, layout, &dir, &mut state, inventory, retry)?;
+    advance_dag(
+        registry,
+        layout,
+        &dir,
+        &mut state,
+        &team_proposal,
+        inventory,
+        &[],
+        retry,
+    )?;
     Ok(state)
 }
 
@@ -605,12 +702,15 @@ fn select_candidate(
     .next()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn advance_dag(
     registry: &Registry,
     layout: &Layout,
     dir: &Path,
     state: &mut DagRunState,
+    team_proposal: &TeamProposal,
     inventory: &Inventory,
+    disabled_providers: &[String],
     mut retry: bool,
 ) -> io::Result<()> {
     loop {
@@ -684,19 +784,17 @@ fn advance_dag(
         save_dag(dir, state)?;
 
         let results: Mutex<Vec<(usize, Result<AgentResult, AgentError>)>> = Mutex::new(Vec::new());
-        let workspace_root = if state.policy.mock {
-            layout.project.clone()
-        } else {
-            dir.to_path_buf()
-        };
+        let policy_ref = &state.policy;
+        let goal_ref = &state.goal;
+        let ctx_digest_ref = &state.context_scope_digest;
 
         std::thread::scope(|scope| {
             for (idx, maybe_cand, prompt) in &planned {
                 let idx = *idx;
                 let task_spec = state.tasks[idx].spec.clone();
+                let attempt = state.tasks[idx].attempts;
                 let run_id = state.id.clone();
                 let res_ref = &results;
-                let ws = &workspace_root;
                 scope.spawn(move || {
                     let outcome = match maybe_cand {
                         None => {
@@ -719,46 +817,24 @@ fn advance_dag(
                                 usage_valid: false,
                             })
                         }
-                        Some(cand) => {
-                            let req = AgentRequest {
-                                schema_version: SCHEMA_VERSION,
-                                run_id,
-                                task_id: task_spec.id.clone(),
-                                role: task_spec.role,
-                                workspace: ws.clone(),
-                                prompt: prompt.clone(),
-                                model: cand.model.clone(),
-                                effort: cand.effort.clone(),
-                                permission: cand.permission,
-                                timeout_seconds: task_spec.timeout_seconds,
-                            };
-                            if cand.provider == "mock" {
-                                let exe = Executable {
-                                    path: std::path::PathBuf::from("mock"),
-                                    bytes: 0,
-                                    modified_ns: 0,
-                                };
-                                adapters::Mock.execute(&exe, &req)
-                            } else {
-                                let adapter = registry.by_id(&cand.provider).ok_or_else(|| {
-                                    AgentError::new(ErrorKind::Unavailable, "missing adapter")
-                                });
-                                adapter.and_then(|adapter| {
-                                    let exe = inventory
-                                        .providers
-                                        .iter()
-                                        .find(|p| p.id == cand.provider)
-                                        .map(|p| p.executable.clone())
-                                        .ok_or_else(|| {
-                                            AgentError::new(
-                                                ErrorKind::Unavailable,
-                                                "missing provider executable",
-                                            )
-                                        })?;
-                                    adapter.execute(&exe, &req)
-                                })
-                            }
-                        }
+                        Some(cand) => gateway::execute_inference(GatewayRequest {
+                            registry,
+                            layout,
+                            run_id: &run_id,
+                            task_id: &task_spec.id,
+                            attempt,
+                            role: task_spec.role,
+                            required_capabilities: &task_spec.required_capabilities,
+                            goal: goal_ref,
+                            context_scope_digest: ctx_digest_ref,
+                            team: team_proposal,
+                            policy: policy_ref,
+                            inventory,
+                            disabled_providers,
+                            candidate: cand,
+                            prompt: prompt.clone(),
+                            timeout_seconds: task_spec.timeout_seconds,
+                        }),
                     };
                     res_ref.lock().unwrap().push((idx, outcome));
                 });
@@ -778,6 +854,9 @@ fn advance_dag(
                         elapsed_ms: res.elapsed_ms,
                         input_tokens: res.input_tokens,
                         output_tokens: res.output_tokens,
+                        attested_model: res.attested_model,
+                        usage_valid: res.usage_valid,
+                        usage_provenance: res.usage_provenance,
                     });
                     state.tasks[idx].error = None;
                     state.tasks[idx].status =
@@ -810,7 +889,6 @@ fn advance_dag(
         save_dag(dir, state)?;
         sync_dag_escalation(dir, state)?;
     }
-    let _ = adapters::valid_provider_id("mock");
     Ok(())
 }
 
@@ -900,6 +978,7 @@ mod tests {
             allow_manual: false,
             max_calls: 5,
             timeout_seconds: 30,
+            campaign_id: "default".into(),
         };
         let inv = Inventory {
             schema_version: SCHEMA_VERSION,
@@ -919,20 +998,12 @@ mod tests {
     }
 
     #[test]
-    fn escalates_to_needs_t3_when_budget_exhausted() {
+    fn escalates_to_needs_t3_when_no_live_provider_is_available() {
         let dir = temp_dir("escalate");
         std::fs::write(dir.join("Cargo.toml"), "[package]\nname=\"demo\"\n").unwrap();
         let layout = Layout::open(&dir).unwrap();
         let registry = Registry::new(&[], &layout.project).unwrap();
         let p = project::inspect(&dir, "Implement feature", vec![]);
-        let policy = Policy {
-            mock: true,
-            approved_providers: vec![],
-            native_review: false,
-            allow_manual: false,
-            max_calls: 3, // below 4 needed for full 5-node software DAG -> uses 2-node DAG? Wait: max_calls < 4 uses 2-node DAG; test live empty inventory to trigger Blocked!
-            timeout_seconds: 30,
-        };
         let live_policy = Policy {
             mock: false,
             approved_providers: vec!["qoder".into()],
@@ -940,8 +1011,31 @@ mod tests {
             allow_manual: false,
             max_calls: 4,
             timeout_seconds: 30,
+            campaign_id: "default".into(),
         };
-        let _ = policy;
+        let t = team::propose(&p, Some(&p.goal), live_policy.max_calls);
+        team::save_proposal(&layout, &t).unwrap();
+        team::approve(&layout, &t, "test").unwrap();
+        let ctx = gateway::context_scope_digest(&p.domain, &p.signals);
+        let scope = team::execution_scope_digest(
+            &p.goal,
+            &t.proposal_digest,
+            &live_policy.approved_providers,
+            live_policy.native_review,
+            live_policy.allow_manual,
+            live_policy.timeout_seconds,
+            &live_policy.campaign_id,
+            live_policy.max_calls,
+            &ctx,
+        );
+        team::approve_execution(
+            &layout,
+            &scope,
+            &t.proposal_digest,
+            &live_policy.campaign_id,
+            "test",
+        )
+        .unwrap();
         let inv = Inventory {
             schema_version: SCHEMA_VERSION,
             scanned_at: 0,
