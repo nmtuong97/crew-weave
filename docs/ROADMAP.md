@@ -15,3 +15,7 @@ Status: pre-MVP. All feature phases below are planned, not delivered.
 | Later | External plugin protocol and parallel execution | Versioned trusted plugin protocol, workspace isolation, measured benefits |
 
 MVP gate: end-to-end project recommendation and mock execution with no provider required, plus at least one verified real CLI adapter with explicit opt-in. No production 24/7 operation before recovery, permissions and budgets are tested. No promise of dates or specific vendor/model support.
+
+## Proposed product extension — adaptive delegation and experience learning
+
+[Adaptive Delegation & Experience Learning (ADEL)](ADAPTIVE_DELEGATION_EXPERIENCE_LEARNING.md) records the design for compact model-profile playbooks, evidence-based round learning, adaptive instructions and bounded curator work. It is a proposed extension (P1-09 / IT-26–IT-40), not an implemented feature or a change to the current release gate. Verify core authorization, artifact quality and authoritative journal outcomes before enabling live learning. Validate incremental value against the no-ADEL and single-agent baselines.
