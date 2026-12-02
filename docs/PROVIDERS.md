@@ -5,7 +5,7 @@ Documentation checked 2026-12-02. Source implementations are not certifications 
 | Adapter | Discovery | Execution | Permission profile |
 | --- | --- | --- | --- |
 | Codex | app-server initialize/initialized + model/list | exec --json, pinned model, read-only sandbox | ReadOnly (workspace-write interface exists but is not exposed in MVP workflow) |
-| Qoder | --list-models, case-insensitive JSON/text parser | -p --output-format json --permission-mode default | ProviderNativeReview; explicit opt-in |
+| Qoder | --list-models, case-insensitive JSON/text parser | -p --output-format json --permission-mode default (trailing JSON result line) | ProviderNativeReview; explicit opt-in |
 | Antigravity | agy models, tab/space slug/label parser | Human-only advisory handoff; offline JSON diagnostics | No automated generation, including with --allow-manual |
 | Mock | Deterministic fixture | No subprocess | ReadOnly |
 

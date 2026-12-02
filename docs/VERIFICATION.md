@@ -79,10 +79,17 @@ Validated on Windows (`x86_64-pc-windows-msvc`, `cargo 1.100.0`, `git 2.56.1`) s
 
 Validated on Windows (`x86_64-pc-windows-msvc`, `rustc 1.100.0`, `cargo 1.100.0`, `git 2.56.1`) starting from `3709b16` with the official native Qoder CLI installed at `<USERPROFILE>\.qoder\bin\qodercli\qodercli.exe` (`1.1.103`).
 
-- **Phase A (Offline QA):** `cargo fmt --all -- --check`, `cargo test --locked --all-targets` (27 passed: 23 lib, 2 bin, 2 integration; 1 ignored subprocess fixture), `cargo clippy --locked --all-targets -- -D warnings`, `cargo build --locked`, mock lifecycle (`calls_used=3` unchanged on resume), and tamper rejection (`accept` exit 1) all **PASS**.
+- **Phase A (Offline QA):** `cargo fmt --all -- --check`, `cargo test --locked --all-targets` (29 passed: 25 lib, 2 bin, 2 integration; 1 ignored subprocess fixture), `cargo clippy --locked --all-targets -- -D warnings`, `cargo build --locked`, mock lifecycle (`calls_used=3` unchanged on resume), and tamper rejection (`accept` exit 1) all **PASS**.
 - **Phase B (Native discovery):** Added `<USERPROFILE>\.qoder\bin\qodercli` to `discovery::search_dirs`; default `scan` automatically selected native `qodercli.exe` over earlier `.cmd`/`.ps1` shims without executing shims. Direct `& $QoderExe --version` (`1.1.103`) and `--list-models` (18 models) exited 0.
 - **Phase C (Catalog & routing):** `scan --probe qoder --path "qoder=<QODER_EXE>"` **PASS** (`status: verified`, `version: 1.1.103`, 18/18 models matching case-sensitively, unknown `credit_multiplier`/`usage`/`efforts` retained). `recommend` selected `Ultimate` (`architect`/`reviewer`), `DeepSeek-V4-Pro` (`manager`), and `DeepSeek-Flash` (`specialist`/`assistant`) with `provider_native_review`. `providers disable`/`enable qoder` excluded and restored eligibility without altering project roles.
-- **Phase D (Live smoke, owner-approved `--native-review`, `--max-calls 3`, `--timeout 120`):** **BLOCKED/FAIL at `plan`** (`exit=2`, `calls_used=1`). `plan` (`qoder` / `DeepSeek-V4-Pro`) transitioned to `blocked` (`work` and `review` remained `pending`); no retry was attempted beyond the single call, `accept` was not run, and sample project `README.md` SHA-256 remained unchanged with no files modified outside `.crewweave/`.
+- **Phase D (Live smoke, owner-approved `--native-review`, `--max-calls 3`, `--timeout 120`):**
+  - Initial attempt failed at `plan` (`exit=2`, `calls_used=1`) because `qodercli.exe 1.1.103` emitted a non-JSON skill-collision notice line on stdout before the JSON result envelope.
+  - Fixed `src/adapters/qoder.rs` (`parse_result_json` + `subtype` check) with unit-test fixtures, then re-ran a bounded 3-call live run (`18ed5722adc80334-5aa8-3`): **PASS** (`exit=0`, `calls_used=3`):
+    - `plan` (`manager`, `DeepSeek-V4-Pro`): `submitted`, 1 attempt, 1276 bytes, 10556 ms, SHA-256 verified.
+    - `work` (`specialist`, `DeepSeek-Flash`): `submitted`, 1 attempt, 1651 bytes, 7803 ms, SHA-256 verified.
+    - `review` (`reviewer`, `Ultimate`): `submitted`, 1 attempt, 3159 bytes, 20782 ms, SHA-256 verified.
+    - Sample `README.md` SHA-256 remained unchanged and no files were modified outside `.crewweave/`.
+    - `accept --yes` recorded `explicit local human acceptance` (`accepted,accepted,accepted`); `resume` with the same policy kept `calls_used=3` (0 extra inference calls).
 
 ## Completion criteria
 
