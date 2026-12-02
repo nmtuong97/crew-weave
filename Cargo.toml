@@ -1,0 +1,10 @@
+[package]
+name = "crewweave"
+version = "0.1.0"
+edition = "2021"
+description = "Local-first, provider-agnostic AI agent team orchestration"
+license = "MIT"
+repository = "https://github.com/nmtuong97/crew-weave"
+publish = false
+
+[dependencies]

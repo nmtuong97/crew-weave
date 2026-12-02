@@ -1,0 +1,14 @@
+/target/
+/dist/
+.env
+.env.*
+!.env.example
+*.log
+.DS_Store
+Thumbs.db
+/.crewweave/local/
+/.crewweave/runs/
+/.crewweave/cache/
+/.crewweave/device-inventory.json
+/.crewweave/model-catalog.json
+/.crewweave/provider-status.json

@@ -1,0 +1,23 @@
+name: Feature request
+description: Propose a feature or provider adapter
+title: "feat: "
+body:
+  - type: textarea
+    id: goal
+    attributes:
+      label: Problem and desired outcome
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution and alternatives
+      description: For adapters, include official interface and policy references.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria and risks
+    validations:
+      required: true
