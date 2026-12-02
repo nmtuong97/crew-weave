@@ -1,27 +1,274 @@
+use crewweave::{adapters, contracts::*, discovery, project, router, runtime, store};
+use serde::Serialize;
+use std::path::PathBuf;
 use std::process::ExitCode;
 
-const HELP: &str = "CrewWeave (pre-MVP)\n\nUsage: crewweave [--help | --version]\n\nDiscovery and orchestration are not implemented yet.";
+const HELP: &str = r#"CrewWeave - local-first AI agent team runtime (technical MVP candidate)
 
-fn command(args: &[String]) -> Result<String, String> {
-    match args {
-        [] => Ok(HELP.to_owned()),
-        [flag] if flag == "--help" || flag == "-h" => Ok(HELP.to_owned()),
-        [flag] if flag == "--version" || flag == "-V" => {
-            Ok(format!("crewweave {}", env!("CARGO_PKG_VERSION")))
+Usage:
+  crewweave init --goal "..." [--probe all]
+  crewweave scan [--probe codex,qoder,antigravity] [--path id=/absolute/path]
+  crewweave doctor
+  crewweave models
+  crewweave recommend [--goal "..."]
+  crewweave providers list|enable|disable [provider]
+  crewweave run --goal "..." [--mock]
+  crewweave run --goal "..." --live codex,qoder --max-calls 3
+  crewweave status RUN_ID
+  crewweave resume RUN_ID [--mock | --live PROVIDERS] [--retry]
+  crewweave accept RUN_ID --yes
+  crewweave --help | --version
+
+Common options: --project PATH (default: current directory)
+Probe is explicit consent to execute named installed CLIs for version/model metadata.
+Live runs require fresh probes, explicit provider selection, and a bounded call budget.
+Use --native-review to authorize Qoder/Antigravity native permissions (not a strict
+read-only sandbox). Antigravity additionally requires --allow-manual; otherwise it
+remains a manual recommendation only. No provider is called for ordinary mock runs.
+Live artifacts are draft reports/patch text; human acceptance is separate.
+Resume must repeat the original policy; --recover-lock is only for confirmed stale locks.
+"#;
+
+type AppResult<T> = Result<T, Box<dyn std::error::Error>>;
+
+#[derive(Default)]
+struct Options {
+    positional: Vec<String>,
+    project: Option<PathBuf>,
+    goal: Option<String>,
+    probe: Option<String>,
+    custom: Vec<(String, PathBuf)>,
+    live: Option<String>,
+    mock: bool,
+    native_review: bool,
+    allow_manual: bool,
+    max_calls: Option<u32>,
+    timeout: Option<u64>,
+    retry: bool,
+    recover_lock: bool,
+    yes: bool,
+}
+
+fn parse(args: &[String]) -> AppResult<Options> {
+    let mut options = Options::default();
+    let mut iter = args.iter();
+    while let Some(arg) = iter.next() {
+        let next = |iter: &mut std::slice::Iter<'_, String>| {
+            iter.next().cloned().ok_or_else(|| store::invalid("missing option value"))
+        };
+        match arg.as_str() {
+            "--project" => options.project = Some(PathBuf::from(next(&mut iter)?)),
+            "--goal" => options.goal = Some(next(&mut iter)?),
+            "--probe" => options.probe = Some(next(&mut iter)?),
+            "--live" => options.live = Some(next(&mut iter)?),
+            "--path" => {
+                let value = next(&mut iter)?;
+                let (id, path) = value.split_once('=').ok_or_else(|| store::invalid("expected --path id=/absolute/path"))?;
+                let path = PathBuf::from(path);
+                if adapters::by_id(id).is_none() || !path.is_absolute() {
+                    return Err(store::invalid("custom path must be absolute and use a supported adapter ID").into());
+                }
+                options.custom.push((id.to_owned(), path));
+            }
+            "--max-calls" => options.max_calls = Some(next(&mut iter)?.parse()?),
+            "--timeout" => options.timeout = Some(next(&mut iter)?.parse()?),
+            "--mock" => options.mock = true,
+            "--native-review" => options.native_review = true,
+            "--allow-manual" => options.allow_manual = true,
+            "--retry" => options.retry = true,
+            "--recover-lock" => options.recover_lock = true,
+            "--yes" => options.yes = true,
+            flag if flag.starts_with('-') => return Err(store::invalid("unknown option; run crewweave --help").into()),
+            _ => options.positional.push(arg.clone()),
         }
-        _ => Err("Unsupported arguments. Run crewweave --help.".to_owned()),
+    }
+    if options.mock && options.live.is_some() {
+        return Err(store::invalid("--mock and --live are mutually exclusive").into());
+    }
+    Ok(options)
+}
+
+fn ids(value: Option<&str>, allow_all: bool) -> AppResult<Vec<String>> {
+    let Some(value) = value else { return Ok(vec![]) };
+    let mut ids: Vec<String> = if value == "all" && allow_all {
+        adapters::registry().iter().map(|adapter| adapter.id().to_owned()).collect()
+    } else {
+        value.split(',').map(str::trim).map(str::to_owned).collect()
+    };
+    ids.sort();
+    ids.dedup();
+    if ids.is_empty() || ids.iter().any(|id| adapters::by_id(id).is_none()) {
+        return Err(store::invalid("unknown or unsupported provider ID").into());
+    }
+    Ok(ids)
+}
+
+fn emit<T: Serialize>(value: &T) -> AppResult<()> {
+    println!("{}", serde_json::to_string_pretty(value)?);
+    Ok(())
+}
+
+fn project_config(layout: &store::Layout) -> AppResult<project::Project> {
+    if layout.config().exists() {
+        let value: project::Project = store::read_json(&layout.config())?;
+        if value.schema_version != SCHEMA_VERSION {
+            return Err(store::invalid("unsupported project schema").into());
+        }
+        Ok(value)
+    } else {
+        Ok(project::inspect(&layout.project, "", vec![]))
     }
 }
 
-fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    match command(&args) {
-        Ok(output) => {
-            println!("{output}");
-            ExitCode::SUCCESS
+fn existing_inventory(layout: &store::Layout, project: &project::Project) -> AppResult<Inventory> {
+    if layout.inventory().exists() {
+        let inventory: Inventory = store::read_json(&layout.inventory())?;
+        if inventory.schema_version != SCHEMA_VERSION {
+            return Err(store::invalid("unsupported inventory schema; run scan").into());
         }
+        Ok(inventory)
+    } else {
+        Ok(discovery::scan(&layout.project, &[], &[], &project.disabled_providers))
+    }
+}
+
+fn scan(
+    layout: &store::Layout,
+    project: &project::Project,
+    probe: &[String],
+    options: &Options,
+) -> AppResult<Inventory> {
+    let inventory = discovery::scan(&layout.project, probe, &options.custom, &project.disabled_providers);
+    store::write_json(&layout.inventory(), &inventory)?;
+    Ok(inventory)
+}
+
+fn policy(options: &Options) -> AppResult<runtime::Policy> {
+    let policy = runtime::Policy {
+        mock: options.live.is_none(),
+        approved_providers: ids(options.live.as_deref(), false)?,
+        native_review: options.native_review,
+        allow_manual: options.allow_manual,
+        max_calls: options.max_calls.unwrap_or(3),
+        timeout_seconds: options.timeout.unwrap_or(300),
+    };
+    policy.validate()?;
+    Ok(policy)
+}
+
+fn live_inventory(
+    layout: &store::Layout,
+    project: &project::Project,
+    policy: &runtime::Policy,
+    options: &Options,
+) -> AppResult<Inventory> {
+    if policy.mock {
+        // Do not call any real CLI, even if it is installed.
+        Ok(Inventory { schema_version: SCHEMA_VERSION, scanned_at: discovery::now(), providers: vec![] })
+    } else {
+        // Never trust cached paths for actual execution. Re-discover and re-probe
+        // only explicitly authorized providers in this invocation.
+        scan(layout, project, &policy.approved_providers, options)
+    }
+}
+
+fn execute(args: &[String]) -> AppResult<bool> {
+    if args.is_empty() || args == ["--help"] || args == ["-h"] {
+        println!("{HELP}");
+        return Ok(true);
+    }
+    if args == ["--version"] || args == ["-V"] {
+        println!("crewweave {}", env!("CARGO_PKG_VERSION"));
+        return Ok(true);
+    }
+    let options = parse(args)?;
+    let positional = options.positional.iter().map(String::as_str).collect::<Vec<_>>();
+    let root = match &options.project { Some(root) => root.clone(), None => std::env::current_dir()? };
+    let layout = store::Layout::open(&root)?;
+    let mut project = project_config(&layout)?;
+    match positional.as_slice() {
+        ["init"] => {
+            let goal = options.goal.as_deref().unwrap_or(&project.goal);
+            project = project::inspect(&layout.project, goal, project.disabled_providers.clone());
+            store::write_json(&layout.config(), &project)?;
+            let inventory = scan(&layout, &project, &ids(options.probe.as_deref(), true)?, &options)?;
+            emit(&serde_json::json!({
+                "project": project,
+                "inventory": inventory,
+                "recommendations": router::recommend(&project, &inventory),
+                "note": "Review detected paths and use --probe all to discover models. Live execution is never implicitly approved."
+            }))?;
+        }
+        ["scan"] => {
+            emit(&scan(&layout, &project, &ids(options.probe.as_deref(), true)?, &options)?)?;
+        }
+        ["doctor"] | ["providers", "list"] => {
+            let inventory = existing_inventory(&layout, &project)?;
+            emit(&serde_json::json!({
+                "inventory": inventory,
+                "disabled": project.disabled_providers,
+                "note": "Verified means model metadata was parsed, not that live execution is certified. Re-probe before live use."
+            }))?;
+        }
+        ["models"] => {
+            emit(&existing_inventory(&layout, &project)?)?;
+        }
+        ["recommend"] => {
+            if let Some(goal) = &options.goal {
+                project = project::inspect(&layout.project, goal, project.disabled_providers.clone());
+            }
+            emit(&router::recommend(&project, &existing_inventory(&layout, &project)?))?;
+        }
+        ["providers", action @ ("enable" | "disable"), provider] => {
+            if adapters::by_id(provider).is_none() {
+                return Err(store::invalid("provider has no registered adapter").into());
+            }
+            project.disabled_providers.retain(|item| item != provider);
+            if *action == "disable" {
+                project.disabled_providers.push((*provider).to_owned());
+            }
+            store::write_json(&layout.config(), &project)?;
+            emit(&project.disabled_providers)?;
+        }
+        ["run"] => {
+            let goal = options.goal.as_deref().filter(|goal| !goal.trim().is_empty())
+                .ok_or_else(|| store::invalid("run requires --goal"))?;
+            project = project::inspect(&layout.project, goal, project.disabled_providers.clone());
+            let policy = policy(&options)?;
+            let inventory = live_inventory(&layout, &project, &policy, &options)?;
+            let state = runtime::create(&layout, &project, goal, policy, &inventory)?;
+            emit(&state)?;
+            return Ok(!state.blocked());
+        }
+        ["status", id] => {
+            emit(&runtime::load(&layout, id)?)?;
+        }
+        ["resume", id] => {
+            let policy = policy(&options)?;
+            let state = runtime::load(&layout, id)?;
+            if state.policy != policy {
+                return Err(store::invalid("repeat the original run policy before resuming").into());
+            }
+            let inventory = live_inventory(&layout, &project, &policy, &options)?;
+            let resumed = runtime::resume(&layout, &project, id, &inventory, &policy, options.retry, options.recover_lock)?;
+            emit(&resumed)?;
+            return Ok(!resumed.blocked());
+        }
+        ["accept", id] if options.yes => {
+            emit(&runtime::accept(&layout, id)?)?;
+        }
+        _ => return Err(store::invalid("invalid command; run crewweave --help").into()),
+    }
+    Ok(true)
+}
+
+fn main() -> ExitCode {
+    let args = std::env::args().skip(1).collect::<Vec<_>>();
+    match execute(&args) {
+        Ok(true) => ExitCode::SUCCESS,
+        Ok(false) => ExitCode::from(2),
         Err(error) => {
-            eprintln!("{error}");
+            eprintln!("CrewWeave: {error}");
             ExitCode::FAILURE
         }
     }
@@ -29,22 +276,15 @@ fn main() -> ExitCode {
 
 #[cfg(test)]
 mod tests {
-    use super::command;
+    use super::*;
 
     #[test]
-    fn help_describes_pre_mvp_status() {
-        let output = command(&["--help".to_owned()]);
-        assert!(matches!(output, Ok(text) if text.contains("not implemented yet")));
+    fn mock_and_live_are_mutually_exclusive() {
+        assert!(parse(&["run".into(), "--mock".into(), "--live".into(), "codex".into()]).is_err());
     }
 
     #[test]
-    fn version_is_reported() {
-        let output = command(&["--version".to_owned()]);
-        assert_eq!(output, Ok(format!("crewweave {}", env!("CARGO_PKG_VERSION"))));
-    }
-
-    #[test]
-    fn unimplemented_commands_fail() {
-        assert!(command(&["init".to_owned()]).is_err());
+    fn unknown_provider_cannot_be_authorized() {
+        assert!(ids(Some("unregistered"), false).is_err());
     }
 }
