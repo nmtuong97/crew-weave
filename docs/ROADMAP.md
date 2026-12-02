@@ -1,20 +1,31 @@
-# Roadmap
+# Roadmap — Windows product completion
 
-Status: pre-MVP. All feature phases below are planned, not delivered.
+**Support scope: Windows x64 only for the first complete product release.** Keep provider-neutral Rust contracts and portable implementation where practical. macOS/Linux compatibility CI does not certify live support or impose additional target-device gates.
 
-| Phase | Deliverable | Exit criteria |
+[Master implementation GOAL](WINDOWS_PRODUCT_COMPLETION_GOAL.md) is the active implementation and acceptance specification. Earlier local GOALs remain historical evidence; their macOS acceptance requirements are superseded.
+
+## Current baseline
+
+**Integration baseline, not a production release.** The maintainer authorized bringing PR #1 into main to consolidate development. Independent Review 2 at b769615 returned CHANGES_REQUESTED (1 original finding verified fixed, 15 partial, 2 open; six new findings). Its unresolved authorization, artifact, quality and runtime safety findings are not closed by integration or green CI. Do not enable unattended live production or publish a release until applicable acceptance gates and independent verification pass.
+
+- Windows Qoder native v1.1.103: 18-model discovery and sequential live report workflow demonstrated, with hash verification, recorded local acceptance and idempotent resume.
+- Offline Windows QA and CI matrix passed at `18a698d`: [CI evidence](https://github.com/nmtuong97/crew-weave/actions/runs/46814131673).
+- Budget/approval clarifications, model identity and usage provenance, and parser hardening remain Phase 00 review items. No repeat of the completed smoke is required merely to begin development.
+- Other real adapters remain optional or discovery-only; Antigravity is human-handoff-only.
+
+## Product phases
+
+| Phase | Deliverable | Current state |
 | --- | --- | --- |
-| P0 | Contracts and mock adapter | Versioned requests/results, normalized errors, deterministic mock tests |
-| P1 | Device discovery and registry | Bounded scanning, trusted paths, discovery states, safe probes |
-| P2 | Provider adapters | Verify one adapter end-to-end, then add others independently; fixtures and opt-in smoke tests |
-| P3 | Model catalog | Verified model metadata, explicit unknown usage, freshness and provenance |
-| P4 | Project discovery and team recommendation | Portable role definitions, capability-based matching and explained proposals |
-| P5 | Routing and execution | Eligibility gates, budget/timeout, bounded fallback, safe process management |
-| P6 | Quality and recovery | Evidence-based acceptance, checkpoints, mock failure/restart tests |
-| P7 | Skills and evaluation | Optional builder/runner skills, compare cost per accepted artifact with single-agent baseline |
-| Later | External plugin protocol and parallel execution | Versioned trusted plugin protocol, workspace isolation, measured benefits |
+| 00 | Preserve and harden Windows baseline | Functional evidence available; review and hardening pending |
+| 01 | Intelligent Team Builder | Implement richer project analysis, versioned role proposal and approval |
+| 02 | Adaptive Task DAG | Implement validated planning, dependencies, scheduler, bounded rework and escalation |
+| 03 | Real Workspace Execution | Implement safe staging, verified artifacts, tests and explicit promotion |
+| 04 | Quality & Cost Optimization | Implement evidence gates, observed performance and explainable routing |
+| 05 | Durable Windows Runtime | Implement campaign budgets, persistent queue, cancellation and crash recovery |
+| 06 | Productization & Release | Implement final CLI/skills, Windows x64 package, docs and acceptance |
 
-MVP gate: end-to-end project recommendation and mock execution with no provider required, plus at least one verified real CLI adapter with explicit opt-in. No production 24/7 operation before recovery, permissions and budgets are tested. No promise of dates or specific vendor/model support.
+The master GOAL specifies measurable gates for every phase. Record actual progress in docs/PRODUCT_PROGRESS.md during implementation. Source implementation alone does not count as acceptance. Use mock/fixture coverage for routine CI and owner-authorized live tests for materially changed Qoder workflows.
 
 ## Proposed product extension — adaptive delegation and experience learning
 
@@ -31,3 +42,7 @@ MVP gate: end-to-end project recommendation and mock execution with no provider 
 ## Proposed product extension — flexible execution modes
 
 [Flexible Execution Modes (FEM)](FLEXIBLE_EXECUTION_MODES.md) proposes Single Agent First, Multi-Agent When Needed: Solo Fixed Model, Solo Adaptive Model, single-harness team and multi-harness team presets over the same authorized core. It is a proposed extension (P1-12 / IT-67–IT-78), not an implemented feature or a change to the current release gate. Preserve model pins, harness allowlists, review independence, bounded native coordination and shared campaign accounting; reuse optional MBC/ADEL/ARE without mandatory extra agent calls. Verify a supported Windows harness first; additional providers remain separately validated extensions.
+
+## Release gate
+
+Target a complete Windows product only when all required GOAL gates pass. A versioned release candidate can be prepared for review without publishing. Do not merge, tag or publish without maintainer authorization and review. Optional providers, additional operating systems, GUI, cross-device execution, a Windows service and actual-cost benchmarks lacking reliable data/consent must not block the Windows product. Unknown usage is not a cost claim.

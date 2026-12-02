@@ -1,4 +1,4 @@
-# Architecture (initial design, not implemented)
+# Architecture (technical MVP candidate)
 
 ## Layers
 
@@ -11,7 +11,7 @@
 | Adapters | Provider-specific discovery, invocation, normalization and capability checks |
 | Infrastructure | Process lifecycle, filesystem safety, checkpointing and logs |
 
-The core depends on contracts, not provider implementations. A provider can serve multiple roles; roles can use multiple providers. Start with a statically registered set of adapters and a mock adapter. External executable plugins are a later option after contract stability.
+The core depends on contracts, not provider implementations. A provider can serve multiple roles; roles can use multiple providers. Start with a statically registered set of adapters and a mock adapter. An experimental external adapter protocol permits explicit per-invocation registration of trusted local executables; no auto-install or project-controlled plugin discovery.
 
 ## Discovery
 
@@ -33,4 +33,4 @@ Workers submit artifacts; reviewers accept only after verification. Bounded retr
 
 ## Initial implementation direction
 
-A dependency-light Rust CLI scaffold is the starting point, not a final language lock-in. Separate deterministic runtime operations from optional AI skill instructions. Avoid network calls or plugin installation during default unit tests. See the [adapter contract](ADAPTER_CONTRACT.md) and [roadmap](ROADMAP.md).
+The dependency-light Rust runtime implements the initial contracts, adapter registry, discovery, recommendation and sequential draft workflow. Build and real-device validation gates remain mandatory. Separate deterministic runtime operations from optional AI skill instructions. Avoid network calls or plugin installation during default unit tests. See the [adapter contract](ADAPTER_CONTRACT.md) and [roadmap](ROADMAP.md).

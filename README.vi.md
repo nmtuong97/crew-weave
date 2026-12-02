@@ -4,39 +4,52 @@
 
 [English](README.md) | Tiếng Việt
 
-CrewWeave là dự án mã nguồn mở local-first, độc lập nhà cung cấp, hướng tới tự khám phá coding agent CLI trên thiết bị, xây dựng đội ngũ AI theo từng dự án và đề xuất model phù hợp cho từng loại công việc.
-
-## Mục tiêu
-
-- Tự phát hiện CLI được hỗ trợ và truy vấn model khả dụng bằng giao diện chính thức.
-- Khảo sát dự án, xây dựng vai trò chuyên môn, lựa chọn model theo năng lực, chất lượng, chi phí và quota.
-- Thêm, tắt hoặc thay thế provider thông qua adapter mà không sửa core nghiệp vụ.
-- Kiểm chứng sản phẩm bằng bằng chứng, bảo toàn trạng thái và quyền quyết định của người dùng.
-- Không trích xuất token, né chính sách hay biến CLI thành proxy model.
+CrewWeave là runtime điều phối đội ngũ AI local-first, độc lập nhà cung cấp, viết bằng Rust. Hệ thống tự phát hiện CLI đã biết, khảo sát dự án, đề xuất model theo vai trò và quản lý quy trình có checkpoint, giới hạn lượt gọi, bằng chứng và nghiệm thu.
 
 ## Trạng thái
 
-**Khởi tạo / chưa đạt MVP.** Rust scaffold mới chỉ hỗ trợ help và version. Discovery, adapter, định tuyến model, điều phối và phục hồi chưa được triển khai. Chưa có provider nào được chứng nhận tích hợp.
+**Ứng viên sản phẩm cho Windows x64 (chưa phát hành chính thức).** Đã có mã triển khai discovery, tích hợp Qoder native CLI v1.1.103 đã kiểm chứng trên Windows x64, các adapter tùy chọn/chỉ-phát-hiện, định tuyến theo heuristic, mock end-to-end, chạy live có phê duyệt, lưu checkpoint và nghiệm thu thủ công. CI trên macOS/Linux chỉ để kiểm tra tương thích mã nguồn, không phải nền tảng hỗ trợ phát hành. CLI chưa có adapter chỉ được phát hiện.
 
-## Chạy thử
+## Bắt đầu
 
-Cần Rust stable, Cargo và Git.
-
-```sh
-git clone https://github.com/nmtuong97/crew-weave.git
-cd crew-weave
+~~~sh
+cargo build
 cargo run -- --help
-cargo test --locked
-```
+cargo run -- init --goal "Lập kế hoạch phát triển dự án"
+cargo run -- run --mock --goal "Tạo báo cáo mẫu"
+~~~
+
+Mock không gọi AI thật. Sau khi xem đường dẫn executable, chủ động cho phép kiểm tra metadata:
+
+~~~sh
+cargo run -- scan --probe codex,qoder,antigravity
+cargo run -- models
+cargo run -- recommend
+cargo run -- providers disable qoder
+cargo run -- providers enable qoder
+~~~
+
+Chạy thật chỉ sau khi kiểm tra quyền hạn, chính sách provider và tài khoản:
+
+~~~sh
+cargo run -- run --goal "Review repository and propose changes" --live codex --max-calls 3
+cargo run -- status RUN_ID
+cargo run -- accept RUN_ID --yes
+~~~
+
+Qoder cần thêm --native-review và bản native trên Windows; Antigravity chỉ dùng bàn giao cho người dùng tự thực hiện, --allow-manual không cho phép tự động gọi. Xem [Provider notes](docs/PROVIDERS.md) và lệnh crewweave diagnose antigravity FILE để kiểm tra JSON ngoại tuyến. Native review không tương đương sandbox read-only; chạy từ thư mục tạm với prompt giới hạn. Live chỉ chạy CLI đã được xác minh đường dẫn/fingerprint trước đó. Codex có thể trả về cửa sổ rate limit, Qoder có thể trả về price_factor; quota chưa truy vấn được giữ ở trạng thái unknown; số lượt gọi không phải giới hạn tiền/credit tuyệt đối. Chỉ tạo bản thảo hoặc patch text, chưa tự áp dụng code. Kiểm chứng thực tế phải thực hiện trên thiết bị của người dùng.
 
 ## Tài liệu
 
-- [Mục tiêu dự án](docs/PROJECT_BRIEF.md)
+- [Mục tiêu](docs/PROJECT_BRIEF.md)
 - [Kiến trúc](docs/ARCHITECTURE.md)
-- [Hợp đồng adapter](docs/ADAPTER_CONTRACT.md)
-- [Lộ trình](docs/ROADMAP.md)
-- [Quy trình đóng góp](CONTRIBUTING.md)
-
-Tài liệu tiếng Anh là bản chuẩn; bản tiếng Việt cần cập nhật theo thay đổi nội dung gốc.
+- [Adapter contract](docs/ADAPTER_CONTRACT.md)
+- [Roadmap](docs/ROADMAP.md)
+- [Provider notes](docs/PROVIDERS.md)
+- [Verification](docs/VERIFICATION.md)
 
 Người duy trì: [Mạnh Tường (@nmtuong97)](https://github.com/nmtuong97). Giấy phép [MIT](LICENSE).
+
+## Adapter ngoài
+
+Hỗ trợ giao thức thử nghiệm [External Adapter v1](docs/EXTERNAL_ADAPTERS.md). Chỉ định `--adapter ID=/duong/dan/tuyet/doi` ở mỗi lệnh để thêm executable tin cậy mà không cần biên dịch lại CrewWeave. Bỏ tham số này để loại adapter khỏi danh sách đủ điều kiện. Chạy thật phải chấp thuận quyền native và thủ công; không tự tải hay thực thi chương trình không rõ nguồn gốc. Khi workflow bị chặn, runtime tạo báo cáo `NEEDS_T3.md` để người dùng hoặc kiến trúc sư xử lý.

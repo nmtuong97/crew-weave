@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -16,12 +17,72 @@ jobs:
         os: [ubuntu-latest, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Checkout exact event revision (SHA-1 or SHA-256)
+        shell: bash
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          SOURCE_REPO: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
+          SOURCE_REF: ${{ github.event_name == 'pull_request' && format('refs/heads/{0}', github.event.pull_request.head.ref) || github.ref }}
+          SOURCE_SERVER: ${{ github.server_url }}
+        run: |
+          set -euo pipefail
+          if [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{64}$ ]]; then
+            format=sha256
+          elif [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            format=sha1
+          else
+            echo "Unsupported commit ID format" >&2
+            exit 1
+          fi
+          [[ "$SOURCE_REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]
+          git check-ref-format "$SOURCE_REF"
+          git init --object-format="$format" .
+          git remote add origin "$SOURCE_SERVER/$SOURCE_REPO.git"
+          git -c protocol.version=2 fetch --no-tags --depth=1 origin "$SOURCE_REF"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
       - name: Install Rust components
+        id: rust_toolchain
         run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy
-      - name: Format
-        run: cargo +stable fmt --all -- --check
-      - name: Lint
-        run: cargo +stable clippy --locked --all-targets -- -D warnings
       - name: Test
-        run: cargo +stable test --locked
+        run: cargo +stable test --locked --all-targets
+      - name: Lint
+        if: success() || failure() && steps.rust_toolchain.outcome == 'success'
+        run: cargo +stable clippy --locked --all-targets -- -D warnings
+      - name: Format
+        id: format
+        if: success() || failure() && steps.rust_toolchain.outcome == 'success'
+        run: cargo +stable fmt --all -- --check
+      - name: Build, package and smoke-test Windows x64 release binary
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        run: |
+          cargo +stable build --release --locked
+          ./scripts/package-windows.ps1
+          $smoke = Join-Path $env:TEMP ("CrewWeave Thử Nghiệm " + [guid]::NewGuid().ToString("N"))
+          New-Item -ItemType Directory -Path $smoke -Force | Out-Null
+          try {
+            Expand-Archive -Path "dist/crewweave-windows-x64.zip" -DestinationPath $smoke -Force
+            $exe = Join-Path $smoke "crewweave.exe"
+            & $exe --version
+            & $exe --help | Out-Null
+            Push-Location $smoke
+            & $exe init --goal "Smoke test" | Out-Null
+            & $exe run --mock --dag --goal "Smoke test" | Out-Null
+            & $exe eval --mock | Out-Null
+            Pop-Location
+          } finally {
+            Remove-Item -Recurse -Force $smoke -ErrorAction SilentlyContinue
+          }
+      - name: Capture formatting candidate for review
+        if: always() && matrix.os == 'ubuntu-latest' && steps.format.outcome == 'failure'
+        shell: bash
+        run: |
+          cargo +stable fmt --all
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          files = [*Path("src").rglob("*.rs"), *Path("tests").rglob("*.rs")]
+          for path in files:
+              print("CREWWEAVE_GENERATED " + json.dumps({"path": str(path), "content": path.read_text(encoding="utf-8")}, ensure_ascii=True))
+          PY
