@@ -732,13 +732,16 @@ fn execute(args: &[String]) -> AppResult<bool> {
             emit(&ledger::cancel_pending(&layout)?)?;
         }
         ["queue", "run"] => {
-            let mut q = ledger::set_paused(&layout, false)?;
-            for item in &mut q.items {
-                if item.status != ledger::QueueItemStatus::Pending {
-                    continue;
-                }
+            let _ = ledger::set_paused(&layout, false)?;
+            while let Some(item) = ledger::claim_next(&layout)? {
                 if !item.mock {
-                    item.status = ledger::QueueItemStatus::Paused;
+                    ledger::complete_item(
+                        &layout,
+                        &item.id,
+                        ledger::QueueItemStatus::Paused,
+                        None,
+                        Some("live queue execution requires explicit foreground approval".into()),
+                    )?;
                     continue;
                 }
                 let p = project::inspect(
@@ -761,17 +764,51 @@ fn execute(args: &[String]) -> AppResult<bool> {
                     scanned_at: discovery::now(),
                     providers: vec![],
                 };
-                let run_id = if item.dag {
-                    dag::create_dag_run(&registry, &layout, &p, &item.goal, pol, &inv, 1)?.id
+                let outcome = if item.dag {
+                    dag::create_dag_run(&registry, &layout, &p, &item.goal, pol, &inv, 1)
+                        .map(|s| (s.id.clone(), s.blocked()))
                 } else {
-                    runtime::create(&registry, &layout, &p, &item.goal, pol, &inv)?.id
+                    runtime::create(&registry, &layout, &p, &item.goal, pol, &inv)
+                        .map(|s| (s.id.clone(), s.blocked()))
                 };
-                let _ = ledger::append_event(&layout, &run_id, "queue_completed", "mock");
-                item.run_id = Some(run_id);
-                item.status = ledger::QueueItemStatus::Completed;
+                match outcome {
+                    Ok((run_id, false)) => {
+                        let _ = ledger::append_event_idempotent(
+                            &layout,
+                            &run_id,
+                            &format!("queue-done-{}", item.id),
+                            "queue_completed",
+                            "mock",
+                        );
+                        ledger::complete_item(
+                            &layout,
+                            &item.id,
+                            ledger::QueueItemStatus::Completed,
+                            Some(run_id),
+                            None,
+                        )?;
+                    }
+                    Ok((run_id, true)) => {
+                        ledger::complete_item(
+                            &layout,
+                            &item.id,
+                            ledger::QueueItemStatus::Failed,
+                            Some(run_id),
+                            Some("run blocked".into()),
+                        )?;
+                    }
+                    Err(e) => {
+                        ledger::complete_item(
+                            &layout,
+                            &item.id,
+                            ledger::QueueItemStatus::Failed,
+                            None,
+                            Some(e.to_string()),
+                        )?;
+                    }
+                }
             }
-            ledger::save_queue(&layout, &q)?;
-            emit(&q)?;
+            emit(&ledger::load_queue(&layout)?)?;
         }
         _ => return Err(store::invalid("invalid command; run crewweave --help").into()),
     }

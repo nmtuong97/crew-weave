@@ -1,5 +1,5 @@
 //! Project-local durable state and path safety.
-use serde::{de::DeserializeOwned, Serialize};
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
@@ -151,6 +151,60 @@ impl Layout {
     }
 }
 
+#[derive(Serialize, Deserialize)]
+struct LockRecord {
+    pid: u32,
+    started_at: u64,
+    nonce: String,
+}
+
+fn is_pid_alive(pid: u32) -> bool {
+    if pid == 0 {
+        return false;
+    }
+    #[cfg(windows)]
+    {
+        type Handle = *mut std::ffi::c_void;
+        const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+        const STILL_ACTIVE: u32 = 259;
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn OpenProcess(
+                dw_desired_access: u32,
+                b_inherit_handle: i32,
+                dw_process_id: u32,
+            ) -> Handle;
+            fn GetExitCodeProcess(h_process: Handle, lp_exit_code: *mut u32) -> i32;
+            fn CloseHandle(h_object: Handle) -> i32;
+        }
+        unsafe {
+            let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+            if h.is_null() {
+                return false;
+            }
+            let mut code: u32 = 0;
+            let ok = GetExitCodeProcess(h, &mut code);
+            let _ = CloseHandle(h);
+            ok != 0 && code == STILL_ACTIVE
+        }
+    }
+    #[cfg(unix)]
+    {
+        extern "C" {
+            fn kill(pid: i32, sig: i32) -> i32;
+        }
+        let Ok(pid_i32) = i32::try_from(pid) else {
+            return false;
+        };
+        unsafe {
+            if kill(pid_i32, 0) == 0 {
+                return true;
+            }
+        }
+        std::io::Error::last_os_error().raw_os_error() == Some(1) // EPERM -> alive
+    }
+}
+
 pub struct RunLock(PathBuf);
 
 impl RunLock {
@@ -158,14 +212,34 @@ impl RunLock {
         let path = dir.join("run.lock");
         check_file(&path)?;
         if recover && path.exists() {
-            // Only a human who has confirmed no runner is active may request recovery.
+            let text = String::from_utf8_lossy(&fs::read(&path)?).into_owned();
+            let pid = serde_json::from_str::<LockRecord>(text.trim())
+                .map(|r| r.pid)
+                .ok()
+                .or_else(|| text.trim().parse::<u32>().ok());
+            if let Some(pid) = pid {
+                if is_pid_alive(pid) {
+                    return Err(invalid(
+                        "cannot recover lock: owning process is still alive",
+                    ));
+                }
+            }
             fs::remove_file(&path)?;
         }
         let mut file = OpenOptions::new()
             .write(true)
             .create_new(true)
             .open(&path)?;
-        writeln!(file, "{}", std::process::id())?;
+        let rec = LockRecord {
+            pid: std::process::id(),
+            started_at: SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs(),
+            nonce: unique_id(),
+        };
+        let json = serde_json::to_string(&rec).unwrap_or_else(|_| std::process::id().to_string());
+        writeln!(file, "{json}")?;
         Ok(Self(path))
     }
 }

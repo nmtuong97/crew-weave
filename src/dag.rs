@@ -4,6 +4,7 @@ use crate::budget;
 use crate::contracts::*;
 use crate::discovery;
 use crate::gateway::{self, GatewayRequest};
+use crate::ledger;
 use crate::project::Project;
 use crate::router::{self, Candidate};
 use crate::runtime::{Evidence, Policy};
@@ -148,6 +149,29 @@ impl DagRunState {
         self.tasks
             .iter()
             .all(|t| t.status == DagTaskStatus::Accepted)
+    }
+
+    pub fn validate(&self, id: &str) -> io::Result<()> {
+        self.policy.validate()?;
+        if self.schema_version != SCHEMA_VERSION
+            || self.id != id
+            || self.goal.trim().is_empty()
+            || self.tasks.is_empty()
+            || self.tasks.len() > MAX_DAG_TASKS
+            || self.calls_used > self.policy.max_calls
+        {
+            return Err(store::invalid("invalid or incompatible DAG run state"));
+        }
+        let mut seen = BTreeSet::new();
+        for task in &self.tasks {
+            if !valid_task_id(&task.spec.id) || !seen.insert(task.spec.id.as_str()) {
+                return Err(store::invalid("invalid or duplicate task id in DAG state"));
+            }
+            if task.attempts > task.spec.max_retries + 2 {
+                return Err(store::invalid("DAG task attempts exceed limit"));
+            }
+        }
+        Ok(())
     }
 }
 
@@ -692,7 +716,9 @@ fn dag_state_path(dir: &Path) -> std::path::PathBuf {
 
 pub fn load_dag(layout: &Layout, id: &str) -> io::Result<DagRunState> {
     let dir = layout.run_dir(id, false)?;
-    store::read_json(&dag_state_path(&dir))
+    let state: DagRunState = store::read_json(&dag_state_path(&dir))?;
+    state.validate(id)?;
+    Ok(state)
 }
 
 fn save_dag(dir: &Path, state: &mut DagRunState) -> io::Result<()> {
@@ -850,6 +876,13 @@ pub fn create_dag_run_with_graph(
         canceled: false,
     };
     save_dag(&dir, &mut state)?;
+    let _ = ledger::append_event_idempotent(
+        layout,
+        &state.id,
+        &format!("dag-create-{}", state.id),
+        "run_created",
+        &format!("tasks={}", state.tasks.len()),
+    );
     advance_dag(
         registry,
         layout,
@@ -874,9 +907,37 @@ pub fn resume_dag_run(
     let dir = layout.run_dir(id, false)?;
     let _lock = RunLock::acquire(&dir, recover_lock)?;
     let mut state: DagRunState = store::read_json(&dag_state_path(&dir))?;
+    state.validate(id)?;
     state.policy.validate_registry(registry)?;
     if state.canceled {
         return Ok(state);
+    }
+    let mut recovered = false;
+    for task in &mut state.tasks {
+        if task.status == DagTaskStatus::Running {
+            task.status = DagTaskStatus::Blocked;
+            task.error = Some(AgentError::new(
+                ErrorKind::Failed,
+                "interrupted; verify old process stopped before retry",
+            ));
+            let _ = budget::mark_interrupted(
+                layout,
+                &state.policy.campaign_id,
+                &state.id,
+                &format!("{}:{}", task.spec.id, task.attempts),
+            );
+            recovered = true;
+        }
+    }
+    if recovered {
+        save_dag(&dir, &mut state)?;
+        let _ = ledger::append_event_idempotent(
+            layout,
+            &state.id,
+            &format!("dag-recover-{}", state.updated_at),
+            "run_recovered",
+            "interrupted running task marked blocked",
+        );
     }
     let team_proposal = if state.policy.mock {
         let p = crate::project::inspect(&layout.project, &state.goal, vec![]);
@@ -1008,6 +1069,13 @@ pub fn cancel_dag_run(layout: &Layout, id: &str) -> io::Result<DagRunState> {
         }
     }
     save_dag(&dir, &mut state)?;
+    let _ = ledger::append_event_idempotent(
+        layout,
+        id,
+        &format!("dag-cancel-{id}"),
+        "run_canceled",
+        "canceled by user",
+    );
     Ok(state)
 }
 
@@ -1015,6 +1083,7 @@ pub fn accept_dag_run(layout: &Layout, id: &str, approver: &str) -> io::Result<D
     let dir = layout.run_dir(id, false)?;
     let _lock = RunLock::acquire(&dir, false)?;
     let mut state: DagRunState = store::read_json(&dag_state_path(&dir))?;
+    state.validate(id)?;
     if state.canceled || state.blocked() {
         return Err(store::invalid("cannot accept blocked or canceled DAG run"));
     }
@@ -1037,6 +1106,13 @@ pub fn accept_dag_run(layout: &Layout, id: &str, approver: &str) -> io::Result<D
     }
     state.accepted_by = Some(approver.to_owned());
     save_dag(&dir, &mut state)?;
+    let _ = ledger::append_event_idempotent(
+        layout,
+        id,
+        &format!("dag-accept-{id}"),
+        "run_accepted",
+        approver,
+    );
     Ok(state)
 }
 

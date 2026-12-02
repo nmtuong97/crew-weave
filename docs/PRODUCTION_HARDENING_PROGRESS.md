@@ -11,8 +11,8 @@ Master GOAL: [WINDOWS_PRODUCT_COMPLETION_GOAL.md](WINDOWS_PRODUCT_COMPLETION_GOA
 | 01 | Unified Execution Gateway | P0 | DONE | `0058227` | Gateway, campaign budget, approval gates, provider safety |
 | 02 | Workspace Transaction Safety | P0 | DONE | `1ccbcd6` | Windows path policy, provenance, transactional promotion & rollback |
 | 03 | Intelligent Team Builder & Adaptive Planner | P1 | DONE | `61cc1d5` | Curated context, AI team designer, adaptive DAG, bounded replan |
-| 04 | Real Artifact Pipeline & Quality Gates | P1 | DONE | pending-commit | Typed verifiers, staging build/test, structured review verdicts |
-| 05 | Durable Runtime & Windows Process Safety | P1 | PENDING | — | State validation, ledger, queue locking, Win32 Job Objects |
+| 04 | Real Artifact Pipeline & Quality Gates | P1 | DONE | `05e83b5` | Typed verifiers, staging build/test, structured review verdicts |
+| 05 | Durable Runtime & Windows Process Safety | P1 | DONE | pending-commit | State validation, ledger, queue locking, Win32 Job Objects |
 | 06 | Performance Learning & Qoder Hardening | P1/P2 | PENDING | — | Journal integration, real eval suite, Qoder parser hardening |
 | 07 | Productization, Docs & Final QA | P2/P3 | PENDING | — | Packaging, CI, IT-01..IT-25, independent review, push |
 
@@ -29,11 +29,11 @@ Master GOAL: [WINDOWS_PRODUCT_COMPLETION_GOAL.md](WINDOWS_PRODUCT_COMPLETION_GOA
 | P1-01 | Team builder lacks curated context / AI designer / unified SSOT | FIXED | `61cc1d5` | `CuratedContext`, unified `roles_for_domain`, `team::design_with_ai`, `recommend_for_team` |
 | P1-02 | Fixed 1/2/5-node DAG instead of adaptive planner | FIXED | `61cc1d5` | Distinct topologies, strict `validate_graph`, `plan_with_gateway`, `replan_dag_run` |
 | P1-03 | DAG bypasses legacy provider safety checks & workspace isolation | FIXED | `0058227` | Unified `gateway::execute_inference` with isolated per-task temp workspaces |
-| P1-04 | End-to-end artifact pipeline disconnected | FIXED | pending-commit | `try_stage_artifact_bundle`, `staged_project`, `cargo_test` on staging, review->promote |
+| P1-04 | End-to-end artifact pipeline disconnected | FIXED | `05e83b5` | `try_stage_artifact_bundle`, `staged_project`, `cargo_test` on staging, review->promote |
 | P1-05 | Journal & measured routing disconnected; hardcoded `eval_mock_suite` | PENDING | — | |
-| P1-06 | Durable state validation, queue concurrency, lock recovery, ledger integration | PENDING | — | |
-| P1-07 | Windows Job Objects not fail-closed / not suspended-created | PENDING | — | |
-| P1-08 | Typed verifiers & evidence-based review verdict missing | FIXED | pending-commit | `run_typed_verifier`, `DependencyGate`, `ReviewVerdict` (Pass/Rework/Reject/Escalate), independence check |
+| P1-06 | Durable state validation, queue concurrency, lock recovery, ledger integration | FIXED | pending-commit | `DagRunState::validate`, live-PID `RunLock` recovery, atomic `claim_next`, `append_event_idempotent` |
+| P1-07 | Windows Job Objects not fail-closed / not suspended-created | FIXED | pending-commit | `CreateProcessW(CREATE_SUSPENDED)` + Job Object before `ResumeThread`, fail-closed + ABI/tree tests |
+| P1-08 | Typed verifiers & evidence-based review verdict missing | FIXED | `05e83b5` | `run_typed_verifier`, `DependencyGate`, `ReviewVerdict` (Pass/Rework/Reject/Escalate), independence check |
 | M01 | Performance journal not scoped by task class/version | PENDING | — | |
 | M02 | Qoder parser edge cases | PENDING | — | |
 | M03 | Usage provenance / attested_model propagation | PARTIAL | `0058227` | Propagated into `Evidence`; journal/metrics integration in WS06 |
