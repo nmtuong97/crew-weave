@@ -108,10 +108,18 @@ Completed Phases 00–06 implementation on Windows x64 (`x86_64-pc-windows-msvc`
 
 - **Offline QA:** `cargo fmt --all -- --check` PASS; `cargo test --locked --all-targets` PASS (**42 passed**: 38 lib, 2 bin, 2 integration; 1 ignored subprocess timeout fixture); `cargo clippy --locked --all-targets -- -D warnings` PASS; `cargo build --locked` PASS.
 - **Release packaging (`scripts/package-windows.ps1`):** Built `cargo build --release --locked` and packaged `dist/crewweave-windows-x64.zip` (unsigned):
-  - `crewweave.exe` SHA-256: `43009c8c1d429b231b918693c9132daa79bb75a1b52f596f0bd3b20f560477b9`
-  - `crewweave-windows-x64.zip` SHA-256: `1ce9904363a9dd3ae5032f304e51990c217a8559870d1fda76ec44a7dd55032a`
+  - `crewweave.exe` SHA-256: `68bed93cec1d52a05c5912fc744d7bbd793f8bd59faf4c73a996a263856ddd34`
+  - `crewweave-windows-x64.zip` SHA-256: `0a54ee5306cbd055286a4cb3b93d9bda5287ab1e316bac697794004640f98b2e`
 - **Clean-directory non-ASCII/spaces smoke:** Extracted ZIP to `<TEMP>\CrewWeave Thử Nghiệm ...` and verified `--version`, `--help`, `init`, `scan`, `team show`, `team approve --yes`, `run --mock --dag`, `resume --mock`, `metrics`, `eval --mock`, `budget init`, `queue add`, and `queue run` (`CLEAN_DIR_SMOKE_PASS`).
-- **Pending live gate:** Materially new DAG + artifact staging/promotion workflow has not yet been run against live Qoder v1.1.103 (pending explicit owner budget authorization).
+- **Live Qoder 5-node DAG & staging/promotion/rollback smoke (owner-authorized):**
+  - Ran `run --dag --concurrency 2 --live qoder --native-review --max-calls 4 --timeout 120` on disposable project (`18ed5c4ddbe25de8-43cc-3`): **PASS** (`exit=0`, `calls_used=4`):
+    - `plan` (`DeepSeek-Flash`): `submitted`, 3286 bytes, 11107 ms
+    - `work_primary` (`DeepSeek-Flash`): `submitted`, 2962 bytes, 8403 ms
+    - `work_supporting` (`DeepSeek-Flash`): `submitted`, 5556 bytes, 23295 ms
+    - `join_verify` (`deterministic` / `local-verifier`): `accepted`, 79 bytes, 0 ms
+    - `review` (`Ultimate`): `submitted`, 1795 bytes, 11256 ms
+  - `Cargo.toml` and `README.md` SHA-256 remained unchanged; `accept --yes` recorded `explicit local human acceptance`; `resume` kept `calls_used=4`.
+  - Fixed UTF-8 BOM handling in `store::read_json` for PowerShell-generated bundles, then verified `stage` (`exists_before_promote=False`) -> `promote --yes` (`exists_after_promote=True`) -> `rollback --yes` (`exists_after_rollback=False`) (`exit=0`).
 
 ## Completion criteria
 

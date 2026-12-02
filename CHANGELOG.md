@@ -23,6 +23,6 @@ Notable changes will be recorded here. Releases will follow Semantic Versioning 
 ### Known limitations
 
 - Windows x64 is the supported release candidate target; macOS/Linux CI jobs remain compatibility checks only.
-- Live Qoder v1.1.103 smoke was verified on the sequential 3-step report workflow (`18a698d`); live Qoder smoke on the new DAG + staging/promotion workflow awaits explicit owner budget authorization.
+- Live Qoder v1.1.103 smoke is verified on both the sequential 3-step report workflow (`18a698d`) and the 5-node parallel DAG + `accept` + idempotent `resume` workflow (`18ed5c4ddbe25de8-43cc-3`).
 - Optional providers (`codex`, discovery-only CLIs) remain unverified on Windows; Antigravity is human-handoff-only.
 - Unsigned Windows x64 portable binary/ZIP (SHA-256 checksums provided; no Authenticode signature).
