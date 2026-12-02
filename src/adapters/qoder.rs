@@ -46,11 +46,38 @@ fn parse_models(text: &str) -> AgentOutcome<Vec<Model>> {
     nonempty_models(models)
 }
 
+fn parse_result_json(stdout: &str) -> AgentOutcome<Value> {
+    if let Ok(value) = serde_json::from_str::<Value>(stdout) {
+        if value.is_object() {
+            return Ok(value);
+        }
+    }
+    stdout
+        .lines()
+        .rev()
+        .map(str::trim)
+        .filter(|line| line.starts_with('{') && line.ends_with('}'))
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .find(|value| {
+            value.is_object()
+                && (value.get("type").and_then(Value::as_str) == Some("result")
+                    || value.get("result").is_some()
+                    || value.get("response").is_some()
+                    || value.get("is_error").is_some()
+                    || value.get("error").is_some())
+        })
+        .ok_or_else(invalid_output)
+}
+
 fn normalize(output: process::Output, request: &AgentRequest) -> AgentOutcome<AgentResult> {
     let output = checked(output)?;
-    let value: Value = serde_json::from_str(&output.stdout).map_err(|_| invalid_output())?;
+    let value = parse_result_json(&output.stdout)?;
     if value.get("is_error").and_then(Value::as_bool) == Some(true)
         || value.get("error").is_some_and(|error| !error.is_null())
+        || value
+            .get("subtype")
+            .and_then(Value::as_str)
+            .is_some_and(|subtype| subtype != "success")
         || value
             .get("status")
             .and_then(Value::as_str)
@@ -141,5 +168,71 @@ mod tests {
         assert_eq!(list.len(), 12);
         assert!(list.iter().all(|m| m.id != "MODEL"));
         assert!(parse_models("Please sign in first").is_err());
+    }
+
+    #[test]
+    fn normalizes_json_after_skill_notice_line() {
+        let request = AgentRequest {
+            schema_version: SCHEMA_VERSION,
+            run_id: "r1".into(),
+            task_id: "t1".into(),
+            role: Role::Manager,
+            model: "DeepSeek-V4-Pro".into(),
+            effort: None,
+            permission: Permission::ProviderNativeReview,
+            workspace: std::env::temp_dir(),
+            prompt: "Reply OK".into(),
+            timeout_seconds: 30,
+        };
+        let output = process::Output {
+            success: true,
+            stdout: "Skill command '/status' was renamed to '/status1' because it conflicts with built-in command.\n{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"OK\",\"usage\":{\"input_tokens\":10,\"output_tokens\":2},\"session_id\":\"sess-1\"}\n".into(),
+            stderr: String::new(),
+            elapsed_ms: 100,
+        };
+        let result = normalize(output, &request).unwrap();
+        assert_eq!(result.response, "OK");
+        assert_eq!(result.session_id.as_deref(), Some("sess-1"));
+        assert_eq!(result.input_tokens, Some(10));
+        assert_eq!(result.output_tokens, Some(2));
+    }
+
+    #[test]
+    fn rejects_invalid_or_error_json_envelope() {
+        let request = AgentRequest {
+            schema_version: SCHEMA_VERSION,
+            run_id: "r1".into(),
+            task_id: "t1".into(),
+            role: Role::Manager,
+            model: "DeepSeek-V4-Pro".into(),
+            effort: None,
+            permission: Permission::ProviderNativeReview,
+            workspace: std::env::temp_dir(),
+            prompt: "Reply OK".into(),
+            timeout_seconds: 30,
+        };
+        let bad = process::Output {
+            success: true,
+            stdout: "not json".into(),
+            stderr: String::new(),
+            elapsed_ms: 10,
+        };
+        assert_eq!(
+            normalize(bad, &request).unwrap_err().kind,
+            ErrorKind::InvalidOutput
+        );
+
+        let err_env = process::Output {
+            success: true,
+            stdout:
+                r#"{"type":"result","subtype":"error","is_error":true,"result":"429 rate limit"}"#
+                    .into(),
+            stderr: String::new(),
+            elapsed_ms: 10,
+        };
+        assert_eq!(
+            normalize(err_env, &request).unwrap_err().kind,
+            ErrorKind::QuotaExhausted
+        );
     }
 }
