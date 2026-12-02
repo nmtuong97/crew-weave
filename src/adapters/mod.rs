@@ -220,6 +220,9 @@ fn make_result(
         elapsed_ms,
         input_tokens: None,
         output_tokens: None,
+        attested_model: None,
+        usage_provenance: None,
+        usage_valid: false,
     })
 }
 

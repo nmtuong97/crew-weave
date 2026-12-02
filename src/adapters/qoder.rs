@@ -46,27 +46,38 @@ fn parse_models(text: &str) -> AgentOutcome<Vec<Model>> {
     nonempty_models(models)
 }
 
+fn is_terminal_envelope(value: &Value) -> bool {
+    value.is_object()
+        && (value.get("type").and_then(Value::as_str) == Some("result")
+            || value.get("result").is_some()
+            || value.get("response").is_some()
+            || value.get("is_error").is_some()
+            || value.get("error").is_some())
+}
+
 fn parse_result_json(stdout: &str) -> AgentOutcome<Value> {
     if let Ok(value) = serde_json::from_str::<Value>(stdout) {
-        if value.is_object() {
-            return Ok(value);
+        return if is_terminal_envelope(&value) {
+            Ok(value)
+        } else {
+            Err(invalid_output())
+        };
+    }
+    let mut matches = Vec::new();
+    for line in stdout.lines().map(str::trim).filter(|l| !l.is_empty()) {
+        if line.starts_with('{') && line.ends_with('}') {
+            let value = serde_json::from_str::<Value>(line).map_err(|_| invalid_output())?;
+            if is_terminal_envelope(&value) {
+                matches.push(value);
+            }
         }
     }
-    stdout
-        .lines()
-        .rev()
-        .map(str::trim)
-        .filter(|line| line.starts_with('{') && line.ends_with('}'))
-        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-        .find(|value| {
-            value.is_object()
-                && (value.get("type").and_then(Value::as_str) == Some("result")
-                    || value.get("result").is_some()
-                    || value.get("response").is_some()
-                    || value.get("is_error").is_some()
-                    || value.get("error").is_some())
-        })
-        .ok_or_else(invalid_output)
+    if matches.len() == 1 {
+        Ok(matches.remove(0))
+    } else {
+        // Reject missing, duplicate, or conflicting terminal envelopes.
+        Err(invalid_output())
+    }
 }
 
 fn normalize(output: process::Output, request: &AgentRequest) -> AgentOutcome<AgentResult> {
@@ -95,10 +106,33 @@ fn normalize(output: process::Output, request: &AgentRequest) -> AgentOutcome<Ag
         .get("session_id")
         .and_then(Value::as_str)
         .map(str::to_owned);
+    result.attested_model = value
+        .get("model")
+        .and_then(Value::as_str)
+        .filter(|id| valid_model_id(id))
+        .map(str::to_owned);
     result.input_tokens = value.pointer("/usage/input_tokens").and_then(Value::as_u64);
     result.output_tokens = value
         .pointer("/usage/output_tokens")
         .and_then(Value::as_u64);
+    match (result.input_tokens, result.output_tokens) {
+        (Some(0), Some(0)) => {
+            result.usage_valid = false;
+            result.usage_provenance = Some("qoder_reported_zero_unmeasured".to_owned());
+        }
+        (Some(i), Some(o)) if i > 0 || o > 0 => {
+            result.usage_valid = true;
+            result.usage_provenance = Some("qoder_cli_usage".to_owned());
+        }
+        (Some(i), None) | (None, Some(i)) if i > 0 => {
+            result.usage_valid = true;
+            result.usage_provenance = Some("qoder_cli_usage".to_owned());
+        }
+        _ => {
+            result.usage_valid = false;
+            result.usage_provenance = None;
+        }
+    }
     Ok(result)
 }
 
@@ -233,6 +267,41 @@ mod tests {
         assert_eq!(
             normalize(err_env, &request).unwrap_err().kind,
             ErrorKind::QuotaExhausted
+        );
+
+        let dup_env = process::Output {
+            success: true,
+            stdout: "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"OK\"}\n{\"type\":\"result\",\"subtype\":\"error\",\"is_error\":true,\"result\":\"failed\"}\n".into(),
+            stderr: String::new(),
+            elapsed_ms: 10,
+        };
+        assert_eq!(
+            normalize(dup_env, &request).unwrap_err().kind,
+            ErrorKind::InvalidOutput
+        );
+
+        let contradictory = process::Output {
+            success: true,
+            stdout: r#"{"type":"result","subtype":"success","is_error":true,"result":"OK"}"#.into(),
+            stderr: String::new(),
+            elapsed_ms: 10,
+        };
+        assert_eq!(
+            normalize(contradictory, &request).unwrap_err().kind,
+            ErrorKind::Failed
+        );
+
+        let zero_usage = process::Output {
+            success: true,
+            stdout: r#"{"type":"result","subtype":"success","is_error":false,"result":"OK","usage":{"input_tokens":0,"output_tokens":0}}"#.into(),
+            stderr: String::new(),
+            elapsed_ms: 10,
+        };
+        let zero_res = normalize(zero_usage, &request).unwrap();
+        assert!(!zero_res.usage_valid);
+        assert_eq!(
+            zero_res.usage_provenance.as_deref(),
+            Some("qoder_reported_zero_unmeasured")
         );
     }
 }

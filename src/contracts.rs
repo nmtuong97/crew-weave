@@ -184,6 +184,12 @@ pub struct AgentResult {
     pub elapsed_ms: u128,
     pub input_tokens: Option<u64>,
     pub output_tokens: Option<u64>,
+    #[serde(default)]
+    pub attested_model: Option<String>,
+    #[serde(default)]
+    pub usage_provenance: Option<String>,
+    #[serde(default)]
+    pub usage_valid: bool,
 }
 
 /// Redacted structural diagnostics for an explicitly supplied CLI output file.
