@@ -1,23 +1,30 @@
-# Roadmap
+# Roadmap — Windows product completion
 
-Status: Technical MVP candidate. Implemented source does not equal verified functionality.
+**Support scope: Windows x64 only for the first complete product release.** Keep provider-neutral Rust contracts and portable implementation where practical. macOS/Linux compatibility CI does not certify live support or impose additional target-device gates.
 
-| Phase | Deliverable | State |
+[Master implementation GOAL](WINDOWS_PRODUCT_COMPLETION_GOAL.md) is the active implementation and acceptance specification. Earlier local GOALs remain historical evidence; their macOS acceptance requirements are superseded.
+
+## Current baseline
+
+- Windows Qoder native v1.1.103: 18-model discovery and sequential live report workflow demonstrated, with hash verification, recorded local acceptance and idempotent resume.
+- Offline Windows QA and CI matrix passed at `18a698d`: [CI evidence](https://github.com/nmtuong97/crew-weave/actions/runs/46814131673).
+- Budget/approval clarifications, model identity and usage provenance, and parser hardening remain Phase 00 review items. No repeat of the completed smoke is required merely to begin development.
+- Other real adapters remain optional or discovery-only; Antigravity is human-handoff-only.
+
+## Product phases
+
+| Phase | Deliverable | Current state |
 | --- | --- | --- |
-| P0 | Versioned contracts and mock adapter | Source and fixture tests added |
-| P1 | Bounded device discovery and registry | Source added; target device verification pending |
-| P2 | Codex, Qoder, Antigravity adapter implementations | Source and parsers added; live compatibility pending |
-| P3 | Model catalog, provenance and freshness | Implemented metadata discovery, optional Codex account pressure and Qoder reported price_factor; live validation pending |
-| P4 | Project scan and heuristic team recommendation | Implemented bounded structure scan; richer semantic analysis pending |
-| P5 | Sequential plan/work/review, routing, budgets | Implemented candidate workflow; dynamic task graphs and worktree isolation pending |
-| P6 | Evidence hashes, checkpoints, resume and human acceptance | Source and tests added; recovery validation pending |
-| P7 | Builder/runner skill guidance and evaluation | Instructions added; measured routing/benchmarks pending |
-| P8 | External adapter plugin protocol | Experimental v1 source and cross-platform fixture; CI and real adapter verification pending |
+| 00 | Preserve and harden Windows baseline | Functional evidence available; review and hardening pending |
+| 01 | Intelligent Team Builder | Implement richer project analysis, versioned role proposal and approval |
+| 02 | Adaptive Task DAG | Implement validated planning, dependencies, scheduler, bounded rework and escalation |
+| 03 | Real Workspace Execution | Implement safe staging, verified artifacts, tests and explicit promotion |
+| 04 | Quality & Cost Optimization | Implement evidence gates, observed performance and explainable routing |
+| 05 | Durable Windows Runtime | Implement campaign budgets, persistent queue, cancellation and crash recovery |
+| 06 | Productization & Release | Implement final CLI/skills, Windows x64 package, docs and acceptance |
 
-## Verification before merge
+The master GOAL specifies measurable gates for every phase. Record actual progress in docs/PRODUCT_PROGRESS.md during implementation. Source implementation alone does not count as acceptance. Use mock/fixture coverage for routine CI and owner-authorized live tests for materially changed Qoder workflows.
 
-See [VERIFICATION.md](VERIFICATION.md). Obtain a green build/test matrix, commit a generated lockfile, and validate real CLI adapters on the intended devices. If verification is blocked, keep the PR open and record exact blockers.
+## Release gate
 
-## Beyond the MVP
-
-Add structured planner-produced task DAGs, isolated edit/test workflows, explicit artifact application, independent reviewer eligibility policies, provider quota/account metadata where official interfaces support it, configurable evidence-based ranking, cross-device local inventory, stronger process containment, and stronger external plugin compatibility validation. Production 24/7 execution requires tested recovery, budgets and permissions. Do not advertise unimplemented features.
+Target a complete Windows product only when all required GOAL gates pass. A versioned release candidate can be prepared for review without publishing. Do not merge, tag or publish without maintainer authorization and review. Optional providers, additional operating systems, GUI, cross-device execution, a Windows service and actual-cost benchmarks lacking reliable data/consent must not block the Windows product. Unknown usage is not a cost claim.
