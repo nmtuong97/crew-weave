@@ -4,9 +4,17 @@
 **Design date:** 2026-12-02.
 **Scope:** CrewWeave, Windows x64 first; Rust-first, local-first, provider-agnostic.
 **Reference revision:** [b769615](https://github.com/nmtuong97/crew-weave/commit/b7696156286d5341938f8f957b95ff5d75078495d212289a3b452031a1160ecb), PR #1, Independent Review round 2.
-**Related contracts:** [Architecture](ARCHITECTURE.md), [Adapter contract](ADAPTER_CONTRACT.md), [Windows product completion GOAL](WINDOWS_PRODUCT_COMPLETION_GOAL.md), [Roadmap](ROADMAP.md), [Verification](VERIFICATION.md), [Security policy](../SECURITY.md), [Agent instructions](../AGENTS.md).
+**Related contracts (reviewed integration revision):** [Architecture](https://github.com/nmtuong97/crew-weave/blob/b7696156286d5341938f8f957b95ff5d75078495d212289a3b452031a1160ecb/docs/ARCHITECTURE.md), [Adapter contract](https://github.com/nmtuong97/crew-weave/blob/b7696156286d5341938f8f957b95ff5d75078495d212289a3b452031a1160ecb/docs/ADAPTER_CONTRACT.md), [Windows product completion GOAL](https://github.com/nmtuong97/crew-weave/blob/b7696156286d5341938f8f957b95ff5d75078495d212289a3b452031a1160ecb/docs/WINDOWS_PRODUCT_COMPLETION_GOAL.md), [Roadmap](ROADMAP.md), [Verification](https://github.com/nmtuong97/crew-weave/blob/b7696156286d5341938f8f957b95ff5d75078495d212289a3b452031a1160ecb/docs/VERIFICATION.md), [Security policy](../SECURITY.md), [Agent instructions](../AGENTS.md).
+
+This design was first published independently of PR #1. The linked implementation and verification documents are pinned to the reviewed integration revision; integration of that candidate into main does not implement or validate ADEL.
 
 ADEL is the refined design of the earlier Model Experience Learning (MEL) proposal. This document records the motivation, critical review, architecture, constraints, implementation direction and evaluation plan. It does not change the existing release gate, close review findings, authorize inference or assert measured gains. P1-09 and IT-26–IT-40 below are proposed extension requirements, not retroactive failures of the original GOAL.
+
+**Companion design:** [Model Benchmark & Calibration (MBC)](MODEL_BENCHMARK_CALIBRATION.md) specifies optional initial calibration, capability evidence and provisional playbook seeding before final team approval, plus owner-authorized incremental recalibration. Use the shared profile/evidence contracts below; benchmark observations do not automatically become active rules.
+
+**Companion design:** [Adaptive Reasoning Effort & Hierarchical Escalation (ARE)](ADAPTIVE_REASONING_EFFORT.md) extends profile-aware delegation with bounded effort selection, runtime-mediated self-escalation and evidence-bound handoff. Record requested/effective effort, attempt sequence, verified outcomes and attribution; learn compact effort guidance within the existing playbook budget. Advice cannot expand the approved Reasoning Envelope. Do not count a later successful attempt as first-pass acceptance.
+
+**Companion design:** [Flexible Execution Modes (FEM)](FLEXIBLE_EXECUTION_MODES.md) requires experience retrieval and deterministic instruction compilation to work with a single worker and no mandatory Manager inference. Scope optional curator calls to the same approved harness/model policy, enforce solo concurrency, and do not treat self-curation as independent evidence. Existing memory and quality limits remain unchanged.
 
 ## 1. Executive summary (Tiếng Việt)
 
