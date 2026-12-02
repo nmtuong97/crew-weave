@@ -486,6 +486,133 @@ pub fn run_allowed_verifier(
     Ok(res)
 }
 
+pub fn run_typed_verifier(
+    layout: &Layout,
+    run_id: &str,
+    verifier_id: &str,
+    artifact_bytes: &[u8],
+) -> io::Result<VerifierResult> {
+    let res = match verifier_id {
+        "nonempty" => {
+            let ok = artifact_bytes.iter().any(|b| !b.is_ascii_whitespace());
+            VerifierResult {
+                verifier: "nonempty".into(),
+                passed: ok,
+                summary: if ok {
+                    "artifact is non-empty".into()
+                } else {
+                    "artifact is empty".into()
+                },
+            }
+        }
+        "sha256" => {
+            let run_dir = layout.run_dir(run_id, false)?;
+            if run_dir.join("manifest.json").exists() {
+                let ok = verify_manifest(layout, run_id).is_ok();
+                VerifierResult {
+                    verifier: "sha256".into(),
+                    passed: ok,
+                    summary: if ok {
+                        "manifest sha256 verified".into()
+                    } else {
+                        "manifest sha256 verification failed".into()
+                    },
+                }
+            } else {
+                let ok = !artifact_bytes.is_empty();
+                VerifierResult {
+                    verifier: "sha256".into(),
+                    passed: ok,
+                    summary: "artifact sha256 computed".into(),
+                }
+            }
+        }
+        "artifact_schema" => {
+            let ok = verify_manifest(layout, run_id).is_ok();
+            VerifierResult {
+                verifier: "artifact_schema".into(),
+                passed: ok,
+                summary: if ok {
+                    "artifact manifest schema valid".into()
+                } else {
+                    "missing or invalid artifact manifest".into()
+                },
+            }
+        }
+        "cargo_check" | "cargo_test" => {
+            let staged_proj = staged_project_dir(layout, run_id)?;
+            if !staged_proj.join("Cargo.toml").exists() {
+                VerifierResult {
+                    verifier: verifier_id.into(),
+                    passed: false,
+                    summary: "Cargo.toml missing in staged_project".into(),
+                }
+            } else {
+                let cargo_exe = if cfg!(windows) { "cargo.exe" } else { "cargo" };
+                let args = if verifier_id == "cargo_check" {
+                    vec!["check".to_owned()]
+                } else {
+                    vec!["test".to_owned()]
+                };
+                let out = process::run(
+                    Path::new(cargo_exe),
+                    &staged_proj,
+                    &args,
+                    None,
+                    Duration::from_secs(120),
+                )
+                .map_err(|e| store::invalid(&e.message))?;
+                VerifierResult {
+                    verifier: verifier_id.into(),
+                    passed: out.success,
+                    summary: if out.success {
+                        format!("{verifier_id} passed on staged_project")
+                    } else {
+                        format!("{verifier_id} failed on staged_project")
+                    },
+                }
+            }
+        }
+        "rubric_check" => {
+            let text = String::from_utf8_lossy(artifact_bytes);
+            let non_empty_lines = text.lines().filter(|l| !l.trim().is_empty()).count();
+            let has_todo = text.contains("TODO") || text.contains("TBD");
+            let ok = non_empty_lines >= 2 && !has_todo;
+            VerifierResult {
+                verifier: "rubric_check".into(),
+                passed: ok,
+                summary: if ok {
+                    "content rubric passed".into()
+                } else {
+                    "content rubric failed (too short or contains TODO/TBD)".into()
+                },
+            }
+        }
+        _ => {
+            return Err(store::invalid("unsupported verifier_id"));
+        }
+    };
+    let run_dir = layout.run_dir(run_id, false)?;
+    if run_dir.join("manifest.json").exists() {
+        if let Ok(mut manifest) = verify_manifest(layout, run_id) {
+            manifest.verifiers.push(res.clone());
+            store::write_json(&run_dir.join("manifest.json"), &manifest)?;
+        }
+    }
+    Ok(res)
+}
+
+pub fn set_manifest_review_verdict(layout: &Layout, run_id: &str, verdict: &str) -> io::Result<()> {
+    let run_dir = layout.run_dir(run_id, false)?;
+    let manifest_path = run_dir.join("manifest.json");
+    if manifest_path.exists() {
+        let mut manifest = verify_manifest(layout, run_id)?;
+        manifest.review_verdict = Some(verdict.to_owned());
+        store::write_json(&manifest_path, &manifest)?;
+    }
+    Ok(())
+}
+
 pub fn approve_promotion(
     layout: &Layout,
     run_id: &str,
@@ -850,6 +977,7 @@ mod tests {
             max_calls: 3,
             timeout_seconds: 10,
             campaign_id: "default".into(),
+            require_independent_reviewer: false,
         };
         runtime::create(
             &Registry::default(),

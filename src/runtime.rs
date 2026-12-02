@@ -26,6 +26,8 @@ pub struct Policy {
     pub timeout_seconds: u64,
     #[serde(default = "default_campaign_id")]
     pub campaign_id: String,
+    #[serde(default)]
+    pub require_independent_reviewer: bool,
 }
 
 impl Policy {
@@ -699,6 +701,7 @@ mod tests {
             max_calls: 3,
             timeout_seconds: 10,
             campaign_id: "default".into(),
+            require_independent_reviewer: false,
         };
         (temp, layout, project, inventory, policy)
     }

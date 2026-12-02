@@ -60,6 +60,7 @@ struct Options {
     mock: bool,
     native_review: bool,
     allow_manual: bool,
+    require_independent_reviewer: bool,
     max_calls: Option<u32>,
     timeout: Option<u64>,
     campaign: Option<String>,
@@ -119,6 +120,7 @@ fn parse(args: &[String]) -> AppResult<Options> {
             "--mock" => options.mock = true,
             "--native-review" => options.native_review = true,
             "--allow-manual" => options.allow_manual = true,
+            "--require-independent-reviewer" => options.require_independent_reviewer = true,
             "--retry" => options.retry = true,
             "--recover-lock" => options.recover_lock = true,
             "--yes" => options.yes = true,
@@ -260,6 +262,7 @@ fn policy(registry: &Registry, options: &Options) -> AppResult<runtime::Policy> 
             .campaign
             .clone()
             .unwrap_or_else(|| "default".to_owned()),
+        require_independent_reviewer: options.require_independent_reviewer,
     };
     policy.validate_registry(registry)?;
     Ok(policy)
@@ -751,6 +754,7 @@ fn execute(args: &[String]) -> AppResult<bool> {
                     max_calls: item.max_calls.max(3),
                     timeout_seconds: 60,
                     campaign_id: "default".into(),
+                    require_independent_reviewer: false,
                 };
                 let inv = Inventory {
                     schema_version: SCHEMA_VERSION,

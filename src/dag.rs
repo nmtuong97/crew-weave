@@ -9,6 +9,7 @@ use crate::router::{self, Candidate};
 use crate::runtime::{Evidence, Policy};
 use crate::store::{self, Layout, RunLock};
 use crate::team::{self, TeamProposal};
+use crate::workspace::{self, ArtifactBundle, VerifierResult};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io;
@@ -34,12 +35,44 @@ pub enum DagTaskStatus {
     Ready,
     Running,
     Submitted,
+    Verified,
     Reviewing,
+    Reviewed,
     Accepted,
     Rework,
     Blocked,
     Failed,
     Canceled,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DependencyGate {
+    Submitted,
+    #[default]
+    Verified,
+    Accepted,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReviewOutcome {
+    Pass,
+    Rework,
+    Reject,
+    Escalate,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ReviewVerdict {
+    pub schema_version: u32,
+    pub verdict: ReviewOutcome,
+    pub artifact_digest: String,
+    pub summary: String,
+    #[serde(default)]
+    pub findings: Vec<String>,
+    #[serde(default)]
+    pub reviewer_independent: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -56,6 +89,8 @@ pub struct DagTaskSpec {
     pub verifier_ids: Vec<String>,
     #[serde(default)]
     pub deterministic_only: bool,
+    #[serde(default)]
+    pub dependency_gate: DependencyGate,
     pub risk: String,
     pub timeout_seconds: u64,
     pub max_retries: u32,
@@ -76,6 +111,10 @@ pub struct DagTaskState {
     pub attempts: u32,
     pub candidate: Option<Candidate>,
     pub evidence: Option<Evidence>,
+    #[serde(default)]
+    pub verifier_results: Vec<VerifierResult>,
+    #[serde(default)]
+    pub review_verdict: Option<ReviewVerdict>,
     pub error: Option<AgentError>,
 }
 
@@ -282,6 +321,7 @@ pub fn plan_for_project(
             acceptance_criteria: specialist_role.acceptance_rubric.clone(),
             verifier_ids: vec!["nonempty".into(), "sha256".into()],
             deterministic_only: false,
+            dependency_gate: DependencyGate::Verified,
             risk: "low".into(),
             timeout_seconds: 120,
             max_retries: 1,
@@ -300,6 +340,7 @@ pub fn plan_for_project(
                 acceptance_criteria: reviewer_role.acceptance_rubric.clone(),
                 verifier_ids: vec!["nonempty".into(), "sha256".into()],
                 deterministic_only: false,
+                dependency_gate: DependencyGate::Verified,
                 risk: "low".into(),
                 timeout_seconds: 120,
                 max_retries: 1,
@@ -321,6 +362,7 @@ pub fn plan_for_project(
                 acceptance_criteria: manager_role.acceptance_rubric.clone(),
                 verifier_ids: vec!["nonempty".into(), "sha256".into()],
                 deterministic_only: false,
+                dependency_gate: DependencyGate::Verified,
                 risk: "low".into(),
                 timeout_seconds: 120,
                 max_retries: 1,
@@ -338,6 +380,7 @@ pub fn plan_for_project(
                 acceptance_criteria: specialist_role.acceptance_rubric.clone(),
                 verifier_ids: vec!["nonempty".into(), "sha256".into(), "rubric_check".into()],
                 deterministic_only: false,
+                dependency_gate: DependencyGate::Verified,
                 risk: "medium".into(),
                 timeout_seconds: 120,
                 max_retries: 1,
@@ -355,6 +398,7 @@ pub fn plan_for_project(
                 acceptance_criteria: reviewer_role.acceptance_rubric.clone(),
                 verifier_ids: vec!["nonempty".into(), "sha256".into()],
                 deterministic_only: false,
+                dependency_gate: DependencyGate::Verified,
                 risk: "low".into(),
                 timeout_seconds: 120,
                 max_retries: 1,
@@ -372,6 +416,7 @@ pub fn plan_for_project(
                 acceptance_criteria: manager_role.acceptance_rubric.clone(),
                 verifier_ids: vec!["nonempty".into(), "sha256".into()],
                 deterministic_only: false,
+                dependency_gate: DependencyGate::Verified,
                 risk: "low".into(),
                 timeout_seconds: 120,
                 max_retries: 1,
@@ -392,6 +437,7 @@ pub fn plan_for_project(
                 acceptance_criteria: specialist_role.acceptance_rubric.clone(),
                 verifier_ids: vec!["nonempty".into(), "sha256".into()],
                 deterministic_only: false,
+                dependency_gate: DependencyGate::Verified,
                 risk: "low".into(),
                 timeout_seconds: 120,
                 max_retries: 1,
@@ -409,6 +455,7 @@ pub fn plan_for_project(
                 acceptance_criteria: specialist_role.acceptance_rubric.clone(),
                 verifier_ids: vec!["nonempty".into(), "sha256".into()],
                 deterministic_only: false,
+                dependency_gate: DependencyGate::Verified,
                 risk: "low".into(),
                 timeout_seconds: 120,
                 max_retries: 1,
@@ -426,6 +473,7 @@ pub fn plan_for_project(
                 acceptance_criteria: vec!["Both research streams exist and match SHA-256".into()],
                 verifier_ids: vec!["sha256".into()],
                 deterministic_only: true,
+                dependency_gate: DependencyGate::Verified,
                 risk: "low".into(),
                 timeout_seconds: 30,
                 max_retries: 0,
@@ -443,6 +491,7 @@ pub fn plan_for_project(
                 acceptance_criteria: reviewer_role.acceptance_rubric.clone(),
                 verifier_ids: vec!["nonempty".into(), "sha256".into()],
                 deterministic_only: false,
+                dependency_gate: DependencyGate::Verified,
                 risk: "low".into(),
                 timeout_seconds: 120,
                 max_retries: 1,
@@ -463,6 +512,7 @@ pub fn plan_for_project(
                 acceptance_criteria: manager_role.acceptance_rubric.clone(),
                 verifier_ids: vec!["nonempty".into(), "sha256".into()],
                 deterministic_only: false,
+                dependency_gate: DependencyGate::Verified,
                 risk: "low".into(),
                 timeout_seconds: 120,
                 max_retries: 1,
@@ -480,6 +530,7 @@ pub fn plan_for_project(
                 acceptance_criteria: specialist_role.acceptance_rubric.clone(),
                 verifier_ids: vec!["nonempty".into(), "sha256".into()],
                 deterministic_only: false,
+                dependency_gate: DependencyGate::Verified,
                 risk: "medium".into(),
                 timeout_seconds: 120,
                 max_retries: 1,
@@ -497,6 +548,7 @@ pub fn plan_for_project(
                 acceptance_criteria: specialist_role.acceptance_rubric.clone(),
                 verifier_ids: vec!["nonempty".into(), "sha256".into()],
                 deterministic_only: false,
+                dependency_gate: DependencyGate::Verified,
                 risk: "low".into(),
                 timeout_seconds: 120,
                 max_retries: 1,
@@ -514,6 +566,7 @@ pub fn plan_for_project(
                 acceptance_criteria: vec!["All branch artifacts exist and match SHA-256".into()],
                 verifier_ids: vec!["sha256".into()],
                 deterministic_only: true,
+                dependency_gate: DependencyGate::Verified,
                 risk: "low".into(),
                 timeout_seconds: 30,
                 max_retries: 0,
@@ -531,6 +584,7 @@ pub fn plan_for_project(
                 acceptance_criteria: reviewer_role.acceptance_rubric.clone(),
                 verifier_ids: vec!["nonempty".into(), "sha256".into()],
                 deterministic_only: false,
+                dependency_gate: DependencyGate::Verified,
                 risk: "low".into(),
                 timeout_seconds: 120,
                 max_retries: 1,
@@ -785,6 +839,8 @@ pub fn create_dag_run_with_graph(
                 attempts: 0,
                 candidate: None,
                 evidence: None,
+                verifier_results: vec![],
+                review_verdict: None,
                 error: None,
             })
             .collect(),
@@ -860,7 +916,10 @@ pub fn resume_dag_run(
     for task in &state.tasks {
         if matches!(
             task.status,
-            DagTaskStatus::Submitted | DagTaskStatus::Accepted
+            DagTaskStatus::Submitted
+                | DagTaskStatus::Verified
+                | DagTaskStatus::Reviewed
+                | DagTaskStatus::Accepted
         ) {
             verified_task_artifact(&dir, task)?;
         }
@@ -926,6 +985,8 @@ pub fn replan_dag_run(
             attempts: 0,
             candidate: None,
             evidence: None,
+            verifier_results: vec![],
+            review_verdict: None,
             error: None,
         });
     }
@@ -960,10 +1021,13 @@ pub fn accept_dag_run(layout: &Layout, id: &str, approver: &str) -> io::Result<D
     for task in &state.tasks {
         if !matches!(
             task.status,
-            DagTaskStatus::Submitted | DagTaskStatus::Accepted
+            DagTaskStatus::Submitted
+                | DagTaskStatus::Verified
+                | DagTaskStatus::Reviewed
+                | DagTaskStatus::Accepted
         ) {
             return Err(store::invalid(
-                "all DAG tasks must be submitted before human acceptance",
+                "all DAG tasks must be submitted/verified/reviewed before human acceptance",
             ));
         }
         verified_task_artifact(&dir, task)?;
@@ -995,10 +1059,20 @@ fn is_ready(task: &DagTaskState, all: &[DagTaskState], retry: bool) -> bool {
     task.spec.depends_on.iter().all(|dep| {
         all.iter().any(|other| {
             other.spec.id == *dep
-                && matches!(
-                    other.status,
-                    DagTaskStatus::Submitted | DagTaskStatus::Accepted
-                )
+                && match task.spec.dependency_gate {
+                    DependencyGate::Submitted => matches!(
+                        other.status,
+                        DagTaskStatus::Submitted
+                            | DagTaskStatus::Verified
+                            | DagTaskStatus::Reviewed
+                            | DagTaskStatus::Accepted
+                    ),
+                    DependencyGate::Verified => matches!(
+                        other.status,
+                        DagTaskStatus::Verified | DagTaskStatus::Reviewed | DagTaskStatus::Accepted
+                    ),
+                    DependencyGate::Accepted => other.status == DagTaskStatus::Accepted,
+                }
         })
     })
 }
@@ -1043,6 +1117,85 @@ fn select_candidate(
     .next()
 }
 
+fn extract_json_block(text: &str) -> Option<&str> {
+    let trimmed = text.trim();
+    if trimmed.starts_with('{') && trimmed.ends_with('}') {
+        return Some(trimmed);
+    }
+    if let Some(start_fence) = trimmed.find("```json") {
+        let rest = &trimmed[start_fence + 7..];
+        if let Some(end_fence) = rest.find("```") {
+            return Some(rest[..end_fence].trim());
+        }
+    }
+    None
+}
+
+fn try_stage_artifact_bundle(
+    layout: &Layout,
+    run_id: &str,
+    task_id: &str,
+    attempt: u32,
+    response: &str,
+) -> Result<Option<String>, AgentError> {
+    let Some(json_str) = extract_json_block(response) else {
+        return Ok(None);
+    };
+    let Ok(val) = serde_json::from_str::<serde_json::Value>(json_str) else {
+        return Ok(None);
+    };
+    if val.get("changes").is_none() {
+        return Ok(None);
+    }
+    let mut bundle: ArtifactBundle = serde_json::from_str(json_str).map_err(|e| {
+        AgentError::new(
+            ErrorKind::InvalidOutput,
+            format!("invalid artifact bundle JSON: {e}"),
+        )
+    })?;
+    bundle.schema_version = SCHEMA_VERSION;
+    bundle.run_id = run_id.to_owned();
+    bundle.task_id = task_id.to_owned();
+    bundle.attempt = attempt;
+    let manifest = workspace::stage_bundle(layout, &bundle).map_err(|e| {
+        AgentError::new(
+            ErrorKind::PolicyDenied,
+            format!("artifact staging rejected: {e}"),
+        )
+    })?;
+    Ok(Some(manifest.bundle_sha256))
+}
+
+fn try_parse_review_verdict(
+    response: &str,
+    expected_digests: &[String],
+    reviewer_independent: bool,
+) -> Result<Option<ReviewVerdict>, AgentError> {
+    let Some(json_str) = extract_json_block(response) else {
+        return Ok(None);
+    };
+    let Ok(val) = serde_json::from_str::<serde_json::Value>(json_str) else {
+        return Ok(None);
+    };
+    if val.get("verdict").is_none() {
+        return Ok(None);
+    }
+    let mut verdict: ReviewVerdict = serde_json::from_str(json_str).map_err(|e| {
+        AgentError::new(
+            ErrorKind::InvalidOutput,
+            format!("invalid review verdict JSON: {e}"),
+        )
+    })?;
+    if !expected_digests.is_empty() && !expected_digests.contains(&verdict.artifact_digest) {
+        return Err(AgentError::new(
+            ErrorKind::InvalidOutput,
+            "review verdict artifact_digest does not match reviewed artifact",
+        ));
+    }
+    verdict.reviewer_independent = reviewer_independent;
+    Ok(Some(verdict))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn advance_dag(
     registry: &Registry,
@@ -1079,7 +1232,36 @@ fn advance_dag(
         for idx in batch {
             let task = &state.tasks[idx];
             if task.spec.deterministic_only {
-                planned.push((idx, None, String::new()));
+                let mut dep_summary = Vec::new();
+                let mut dep_failed = None;
+                for dep in &task.spec.depends_on {
+                    match state.tasks.iter().find(|t| t.spec.id == *dep) {
+                        Some(prev) => match verified_task_artifact(dir, prev) {
+                            Ok(bytes) => {
+                                dep_summary.push(format!(
+                                    "{}:sha256={}",
+                                    dep,
+                                    store::digest(&bytes)
+                                ));
+                            }
+                            Err(e) => {
+                                dep_failed = Some(e.to_string());
+                                break;
+                            }
+                        },
+                        None => {
+                            dep_failed = Some(format!("missing dependency {dep}"));
+                            break;
+                        }
+                    }
+                }
+                if let Some(reason) = dep_failed {
+                    state.tasks[idx].status = DagTaskStatus::Blocked;
+                    state.tasks[idx].error =
+                        Some(AgentError::new(ErrorKind::InvalidOutput, reason));
+                    continue;
+                }
+                planned.push((idx, None, dep_summary.join("\n")));
                 continue;
             }
             if state.calls_used >= state.policy.max_calls {
@@ -1098,6 +1280,26 @@ fn advance_dag(
                 ));
                 continue;
             };
+            let specialist_cand = state
+                .tasks
+                .iter()
+                .find(|t| t.spec.role == Role::Specialist)
+                .and_then(|t| t.candidate.as_ref());
+            let reviewer_independent = specialist_cand
+                .is_none_or(|sp| sp.provider != candidate.provider || sp.model != candidate.model);
+            if task.spec.role == Role::Reviewer
+                && state.policy.require_independent_reviewer
+                && !state.policy.mock
+                && !reviewer_independent
+            {
+                state.tasks[idx].status = DagTaskStatus::Blocked;
+                state.tasks[idx].error = Some(AgentError::new(
+                    ErrorKind::PolicyDenied,
+                    "independent reviewer required by policy; escalate to human",
+                ));
+                continue;
+            }
+
             let mut prompt = format!(
                 "CrewWeave DAG task {}\nRole: {} ({:?})\nGoal: {}\nAcceptance criteria: {}\n",
                 task.spec.id,
@@ -1109,10 +1311,20 @@ fn advance_dag(
             for dep in &task.spec.depends_on {
                 if let Some(prev) = state.tasks.iter().find(|t| t.spec.id == *dep) {
                     let bytes = verified_task_artifact(dir, prev)?;
+                    let sha = store::digest(&bytes);
                     let text = String::from_utf8_lossy(&bytes);
+                    let verifiers: Vec<String> = prev
+                        .verifier_results
+                        .iter()
+                        .map(|v| format!("{}={}", v.verifier, v.passed))
+                        .collect();
                     prompt.push_str(&format!(
-                        "\n--- Prior {} ---\n{}\n--- End {} ---\n",
-                        dep, text, dep
+                        "\n--- Prior {} (sha256={}, verifiers=[{}]) ---\n{}\n--- End {} ---\n",
+                        dep,
+                        sha,
+                        verifiers.join(", "),
+                        text,
+                        dep
                     ));
                 }
             }
@@ -1140,9 +1352,10 @@ fn advance_dag(
                     let outcome = match maybe_cand {
                         None => {
                             let summary = format!(
-                                "DETERMINISTIC_JOIN_VERIFIED\ntask={}\ndeps={}\n",
+                                "DETERMINISTIC_JOIN_VERIFIED\ntask={}\ndeps={}\n{}\n",
                                 task_spec.id,
-                                task_spec.depends_on.join(",")
+                                task_spec.depends_on.join(","),
+                                prompt
                             );
                             Ok(AgentResult {
                                 schema_version: SCHEMA_VERSION,
@@ -1188,9 +1401,10 @@ fn advance_dag(
                     let filename = format!("{}.md", state.tasks[idx].spec.id);
                     let data = res.response.as_bytes();
                     store::write(&dir.join(&filename), data)?;
+                    let evidence_sha = store::digest(data);
                     state.tasks[idx].evidence = Some(Evidence {
                         filename,
-                        sha256: store::digest(data),
+                        sha256: evidence_sha,
                         bytes: data.len(),
                         elapsed_ms: res.elapsed_ms,
                         input_tokens: res.input_tokens,
@@ -1200,12 +1414,171 @@ fn advance_dag(
                         usage_provenance: res.usage_provenance,
                     });
                     state.tasks[idx].error = None;
-                    state.tasks[idx].status =
-                        if state.policy.mock || state.tasks[idx].spec.deterministic_only {
-                            DagTaskStatus::Accepted
+
+                    if !state.tasks[idx].spec.deterministic_only
+                        && state.tasks[idx].spec.role != Role::Reviewer
+                    {
+                        if let Err(err) = try_stage_artifact_bundle(
+                            layout,
+                            &state.id,
+                            &state.tasks[idx].spec.id,
+                            state.tasks[idx].attempts,
+                            &res.response,
+                        ) {
+                            state.tasks[idx].error = Some(err);
+                            state.tasks[idx].status = DagTaskStatus::Blocked;
+                            continue;
+                        }
+                    }
+
+                    let mut v_results = Vec::new();
+                    let mut all_verifiers_passed = true;
+                    for v_id in &state.tasks[idx].spec.verifier_ids {
+                        match workspace::run_typed_verifier(layout, &state.id, v_id, data) {
+                            Ok(vr) => {
+                                if !vr.passed {
+                                    all_verifiers_passed = false;
+                                }
+                                v_results.push(vr);
+                            }
+                            Err(e) => {
+                                all_verifiers_passed = false;
+                                v_results.push(VerifierResult {
+                                    verifier: v_id.clone(),
+                                    passed: false,
+                                    summary: e.to_string(),
+                                });
+                            }
+                        }
+                    }
+                    state.tasks[idx].verifier_results = v_results;
+
+                    if !all_verifiers_passed {
+                        let can_rework =
+                            state.tasks[idx].attempts <= state.tasks[idx].spec.max_retries;
+                        state.tasks[idx].error = Some(AgentError::new(
+                            ErrorKind::Failed,
+                            "deterministic verifier failed",
+                        ));
+                        state.tasks[idx].status = if can_rework {
+                            DagTaskStatus::Rework
                         } else {
-                            DagTaskStatus::Submitted
+                            DagTaskStatus::Blocked
                         };
+                        continue;
+                    }
+
+                    if state.tasks[idx].spec.role == Role::Reviewer {
+                        let mut expected_digests: Vec<String> = state.tasks[idx]
+                            .spec
+                            .depends_on
+                            .iter()
+                            .filter_map(|dep| {
+                                state
+                                    .tasks
+                                    .iter()
+                                    .find(|t| t.spec.id == *dep)
+                                    .and_then(|t| t.evidence.as_ref())
+                                    .map(|e| e.sha256.clone())
+                            })
+                            .collect();
+                        if let Ok(manifest) = workspace::verify_manifest(layout, &state.id) {
+                            expected_digests.push(manifest.bundle_sha256);
+                        }
+                        let specialist_cand = state
+                            .tasks
+                            .iter()
+                            .find(|t| t.spec.role == Role::Specialist)
+                            .and_then(|t| t.candidate.as_ref());
+                        let rev_cand = state.tasks[idx].candidate.as_ref();
+                        let rev_indep = match (specialist_cand, rev_cand) {
+                            (Some(s), Some(r)) => s.provider != r.provider || s.model != r.model,
+                            _ => true,
+                        };
+                        match try_parse_review_verdict(&res.response, &expected_digests, rev_indep)
+                        {
+                            Ok(Some(verdict)) => {
+                                let verdict_str = match verdict.verdict {
+                                    ReviewOutcome::Pass => "pass",
+                                    ReviewOutcome::Rework => "rework",
+                                    ReviewOutcome::Reject => "reject",
+                                    ReviewOutcome::Escalate => "escalate",
+                                };
+                                let _ = workspace::set_manifest_review_verdict(
+                                    layout,
+                                    &state.id,
+                                    verdict_str,
+                                );
+                                state.tasks[idx].review_verdict = Some(verdict.clone());
+                                match verdict.verdict {
+                                    ReviewOutcome::Pass => {
+                                        state.tasks[idx].status = if state.policy.mock {
+                                            DagTaskStatus::Accepted
+                                        } else {
+                                            DagTaskStatus::Reviewed
+                                        };
+                                    }
+                                    ReviewOutcome::Rework => {
+                                        let mut reworked_upstream = false;
+                                        let deps = state.tasks[idx].spec.depends_on.clone();
+                                        for dep in deps {
+                                            if let Some(up) =
+                                                state.tasks.iter_mut().find(|t| t.spec.id == dep)
+                                            {
+                                                if up.attempts <= up.spec.max_retries
+                                                    && state.calls_used < state.policy.max_calls
+                                                {
+                                                    up.status = DagTaskStatus::Rework;
+                                                    reworked_upstream = true;
+                                                } else {
+                                                    up.status = DagTaskStatus::Blocked;
+                                                }
+                                            }
+                                        }
+                                        state.tasks[idx].status = if reworked_upstream
+                                            && state.calls_used < state.policy.max_calls
+                                        {
+                                            DagTaskStatus::Pending
+                                        } else {
+                                            DagTaskStatus::Blocked
+                                        };
+                                    }
+                                    ReviewOutcome::Reject => {
+                                        state.tasks[idx].error = Some(AgentError::new(
+                                            ErrorKind::Failed,
+                                            verdict.summary,
+                                        ));
+                                        state.tasks[idx].status = DagTaskStatus::Failed;
+                                    }
+                                    ReviewOutcome::Escalate => {
+                                        state.tasks[idx].error = Some(AgentError::new(
+                                            ErrorKind::PolicyDenied,
+                                            verdict.summary,
+                                        ));
+                                        state.tasks[idx].status = DagTaskStatus::Blocked;
+                                    }
+                                }
+                            }
+                            Ok(None) => {
+                                state.tasks[idx].status = if state.policy.mock {
+                                    DagTaskStatus::Accepted
+                                } else {
+                                    DagTaskStatus::Reviewed
+                                };
+                            }
+                            Err(err) => {
+                                state.tasks[idx].error = Some(err);
+                                state.tasks[idx].status = DagTaskStatus::Blocked;
+                            }
+                        }
+                    } else {
+                        state.tasks[idx].status =
+                            if state.policy.mock || state.tasks[idx].spec.deterministic_only {
+                                DagTaskStatus::Accepted
+                            } else {
+                                DagTaskStatus::Verified
+                            };
+                    }
                 }
                 Err(err) => {
                     let can_rework = state.tasks[idx].attempts <= state.tasks[idx].spec.max_retries
@@ -1261,6 +1634,7 @@ mod tests {
             acceptance_criteria: vec!["ok".into()],
             verifier_ids: vec![],
             deterministic_only: false,
+            dependency_gate: DependencyGate::Verified,
             risk: "low".into(),
             timeout_seconds: 30,
             max_retries: 0,
@@ -1290,6 +1664,7 @@ mod tests {
                 acceptance_criteria: vec![],
                 verifier_ids: vec![],
                 deterministic_only: true,
+                dependency_gate: DependencyGate::Verified,
                 risk: "low".into(),
                 timeout_seconds: 10,
                 max_retries: 0,
@@ -1319,6 +1694,7 @@ mod tests {
                 acceptance_criteria: vec!["ok".into()],
                 verifier_ids: vec!["nonempty".into()],
                 deterministic_only: false,
+                dependency_gate: DependencyGate::Verified,
                 risk: "low".into(),
                 timeout_seconds: 30,
                 max_retries: 0,
@@ -1378,6 +1754,7 @@ mod tests {
             max_calls: 5,
             timeout_seconds: 30,
             campaign_id: "default".into(),
+            require_independent_reviewer: false,
         };
         let inv = Inventory {
             schema_version: SCHEMA_VERSION,
@@ -1397,6 +1774,7 @@ mod tests {
             acceptance_criteria: vec!["ok".into()],
             verifier_ids: vec!["nonempty".into()],
             deterministic_only: false,
+            dependency_gate: DependencyGate::Verified,
             risk: "low".into(),
             timeout_seconds: 30,
             max_retries: 0,
@@ -1428,6 +1806,7 @@ mod tests {
             max_calls: 5,
             timeout_seconds: 30,
             campaign_id: "default".into(),
+            require_independent_reviewer: false,
         };
         let inv = Inventory {
             schema_version: SCHEMA_VERSION,
@@ -1461,6 +1840,7 @@ mod tests {
             max_calls: 4,
             timeout_seconds: 30,
             campaign_id: "default".into(),
+            require_independent_reviewer: false,
         };
         let t = team::propose(&p, Some(&p.goal), live_policy.max_calls);
         team::save_proposal(&layout, &t).unwrap();
@@ -1498,5 +1878,179 @@ mod tests {
             .join("NEEDS_T3.md")
             .exists());
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn real_software_staging_cargo_test_review_promote_and_rollback() {
+        let root = temp_dir("sw-e2e");
+        let proj_dir = root.join("proj");
+        std::fs::create_dir_all(proj_dir.join("src")).unwrap();
+        std::fs::write(
+            proj_dir.join("Cargo.toml"),
+            "[package]\nname = \"demo_pkg\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            proj_dir.join("src/lib.rs"),
+            "pub fn add(a: i32, b: i32) -> i32 { a + b }\n",
+        )
+        .unwrap();
+
+        // Compile a fake external adapter that emits a real ArtifactBundle on work and ReviewVerdict on review.
+        let adapter_src = root.join("sw_adapter.rs");
+        let adapter_exe = root.join(format!("sw_adapter{}", std::env::consts::EXE_SUFFIX));
+        let base_sha = store::digest(b"pub fn add(a: i32, b: i32) -> i32 { a + b }\n");
+        std::fs::write(
+            &adapter_src,
+            format!(
+                r##"
+use std::io::{{self, Read}};
+fn main() {{
+    match std::env::args().nth(1).as_deref() {{
+        Some("--version") => println!("sw 1.0"),
+        Some("crewweave-inspect-v1") => println!("{{}}", r#"{{"schema_version":1,"provider":"sw","models":[{{"id":"sw-m1","displayName":"SW M1","inputModalities":["text"]}}]}}"#),
+        Some("crewweave-execute-v1") => {{
+            let mut input = String::new();
+            io::stdin().read_to_string(&mut input).unwrap();
+            let resp = if input.contains("\"task_id\":\"implement\"") {{
+                r#"{{"schema_version":1,"run_id":"r","task_id":"implement","changes":[{{"path":"src/lib.rs","op":"modify","base_sha256":"{base_sha}","content":"pub fn add(a: i32, b: i32) -> i32 {{ a + b }}\n#[cfg(test)]\nmod tests {{ #[test] fn ok() {{ assert_eq!(super::add(2, 3), 5); }} }}\n"}}]}}"#.to_owned()
+            }} else {{
+                let marker = "Prior implement (sha256=";
+                let sha = input.split(marker).nth(1).and_then(|s| s.split(',').next()).unwrap_or("");
+                format!(r#"{{{{"schema_version":1,"verdict":"pass","artifact_digest":"{{sha}}","summary":"Tests passed","findings":[]}}}}"#)
+            }};
+            let escaped = resp.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', "\\n");
+            println!("{{{{\"schema_version\":1,\"provider\":\"sw\",\"model\":\"sw-m1\",\"response\":\"{{escaped}}\",\"session_id\":null,\"elapsed_ms\":1,\"input_tokens\":10,\"output_tokens\":10}}}}");
+        }}
+        _ => std::process::exit(2),
+    }}
+}}
+"##
+            ),
+        )
+        .unwrap();
+        let compiled = std::process::Command::new("rustc")
+            .arg(&adapter_src)
+            .arg("-o")
+            .arg(&adapter_exe)
+            .output()
+            .unwrap();
+        assert!(
+            compiled.status.success(),
+            "{}",
+            String::from_utf8_lossy(&compiled.stderr)
+        );
+
+        let layout = Layout::open(&proj_dir).unwrap();
+        let registry = Registry::new(&[("sw".into(), adapter_exe)], &layout.project).unwrap();
+        let p = project::inspect(&layout.project, "Add unit test for add", vec![]);
+        let inv = discovery::scan(&registry, &layout.project, &["sw".into()], &[], &[]);
+        let pol = Policy {
+            mock: false,
+            approved_providers: vec!["sw".into()],
+            native_review: true,
+            allow_manual: true,
+            max_calls: 4,
+            timeout_seconds: 60,
+            campaign_id: "default".into(),
+            require_independent_reviewer: false,
+        };
+        let t = team::propose(&p, Some(&p.goal), pol.max_calls);
+        team::save_proposal(&layout, &t).unwrap();
+        team::approve(&layout, &t, "human").unwrap();
+        let ctx = gateway::context_scope_digest(&p.domain, &p.signals);
+        let scope = team::execution_scope_digest(
+            &p.goal,
+            &t.proposal_digest,
+            &pol.approved_providers,
+            pol.native_review,
+            pol.allow_manual,
+            pol.timeout_seconds,
+            &pol.campaign_id,
+            pol.max_calls,
+            &ctx,
+        );
+        team::approve_execution(
+            &layout,
+            &scope,
+            &t.proposal_digest,
+            &pol.campaign_id,
+            "human",
+        )
+        .unwrap();
+
+        let graph = TaskGraph {
+            schema_version: SCHEMA_VERSION,
+            goal: p.goal.clone(),
+            tasks: vec![
+                DagTaskSpec {
+                    id: "implement".into(),
+                    goal: "Add test to src/lib.rs".into(),
+                    role_id: "developer".into(),
+                    role: Role::Specialist,
+                    depends_on: vec![],
+                    required_capabilities: vec!["code_generation".into()],
+                    permission: Permission::ReadOnly,
+                    expected_outputs: vec!["src/lib.rs".into()],
+                    acceptance_criteria: vec!["cargo test passes".into()],
+                    verifier_ids: vec!["artifact_schema".into(), "cargo_test".into()],
+                    deterministic_only: false,
+                    dependency_gate: DependencyGate::Verified,
+                    risk: "low".into(),
+                    timeout_seconds: 60,
+                    max_retries: 0,
+                    budget_calls: 1,
+                },
+                DagTaskSpec {
+                    id: "review".into(),
+                    goal: "Review src/lib.rs".into(),
+                    role_id: "code_reviewer".into(),
+                    role: Role::Reviewer,
+                    depends_on: vec!["implement".into()],
+                    required_capabilities: vec!["review".into()],
+                    permission: Permission::ReadOnly,
+                    expected_outputs: vec!["review.md".into()],
+                    acceptance_criteria: vec!["PASS verdict".into()],
+                    verifier_ids: vec!["nonempty".into()],
+                    deterministic_only: false,
+                    dependency_gate: DependencyGate::Verified,
+                    risk: "low".into(),
+                    timeout_seconds: 60,
+                    max_retries: 0,
+                    budget_calls: 1,
+                },
+            ],
+        };
+
+        let state =
+            create_dag_run_with_graph(&registry, &layout, &p, &p.goal, pol, &inv, 1, Some(graph))
+                .unwrap();
+        assert!(!state.blocked(), "state blocked: {:?}", state.tasks);
+        assert_eq!(state.tasks[0].status, DagTaskStatus::Verified);
+        assert!(state.tasks[0].verifier_results.iter().all(|v| v.passed));
+        assert_eq!(state.tasks[1].status, DagTaskStatus::Reviewed);
+        assert_eq!(
+            state.tasks[1].review_verdict.as_ref().unwrap().verdict,
+            ReviewOutcome::Pass
+        );
+
+        // Active project still untouched before promote.
+        assert!(!std::fs::read_to_string(proj_dir.join("src/lib.rs"))
+            .unwrap()
+            .contains("mod tests"));
+
+        accept_dag_run(&layout, &state.id, "human").unwrap();
+        let manifest = workspace::verify_manifest(&layout, &state.id).unwrap();
+        workspace::approve_promotion(&layout, &state.id, &manifest.bundle_sha256, "human").unwrap();
+        workspace::promote(&layout, &state.id, &manifest.bundle_sha256).unwrap();
+        assert!(std::fs::read_to_string(proj_dir.join("src/lib.rs"))
+            .unwrap()
+            .contains("mod tests"));
+
+        workspace::rollback(&layout, &state.id).unwrap();
+        assert!(!std::fs::read_to_string(proj_dir.join("src/lib.rs"))
+            .unwrap()
+            .contains("mod tests"));
+        let _ = std::fs::remove_dir_all(root);
     }
 }

@@ -433,6 +433,7 @@ fn main() {{
             max_calls: 3,
             timeout_seconds: 30,
             campaign_id: "camp-gw".into(),
+            require_independent_reviewer: false,
         };
         let cand = Candidate {
             provider: "counter".into(),
