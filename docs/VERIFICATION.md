@@ -50,6 +50,27 @@ For Codex use a three-call read-only report workflow. For Qoder and Antigravity 
 | Failure/recovery | Call limit, interruption and stale-lock handling |
 | Security | Confirm no secrets committed or provider policy bypass |
 
+## Windows target-device validation (2026-12-02)
+
+Validated on Windows (`x86_64-pc-windows-msvc`, `cargo 1.100.0`, `git 2.56.1`) starting from `16e0924` and repaired in the subsequent adapter fix commit.
+
+### Phase 1 — Deterministic baseline
+
+- `cargo fmt --all -- --check`: PASS.
+- `cargo test --locked --all-targets`: PASS (23 passed across lib/bin/integration: 19 lib, 2 bin, 2 integration; 1 ignored subprocess fixture).
+- `cargo clippy --locked --all-targets -- -D warnings`: PASS.
+- Disposable project lifecycle (`init`, `scan`, `recommend`, `run --mock`, `status`, `resume --mock`): PASS (3 accepted mock artifacts, `calls_used=3` unchanged on resume).
+- Tamper & disable gates: modifying `plan.md` caused both `accept` and `resume` to fail closed (`artifact hash mismatch or empty evidence`); `providers disable antigravity` removed it from `scan` eligibility without altering project roles.
+
+### Phase 2 — Windows provider matrix (redacted)
+
+| Provider | CLI / Path (redacted) | Version | Discovery / Probe | Live Smoke | Notes |
+| --- | --- | --- | --- | --- | --- |
+| `antigravity` | `<LOCALAPPDATA>\agy\bin\agy.exe` | `1.5.21` | **PASS** (`verified`, 20 models) | **PARTIAL** | Fixed tab-separated `agy models` parser, `--mode plan` (replacing invalid `default`), and `usage` token extraction. Single-call JSON smoke passed (`status: SUCCESS`). Multi-step `run --live antigravity --native-review --allow-manual --max-calls 3` reached `plan` `submitted` (`28788` in / `1156` out tokens) and `work` `blocked` (`invalid_output`); `accept` failed closed and no files were modified outside `.crewweave/`. |
+| `qoder` | `<USERPROFILE>\.qoder\entry\qoder.cmd` (`qodercli.ps1` npm shim) | `1.1.80` | **BLOCKED** (`policy_denied`) | **BLOCKED** | Windows npm install exposes `.cmd`/`.ps1` shims only; `discovery::launchable` intentionally blocks non-`.exe` shims. Fixed case-insensitive `--list-models` parser (`Auto`, `Ultimate`, `Fast`, `Efficient`, `Sonus`, `Cantus`, `Qwen*`, `Step-*`, `Kimi-*`, `GLM-*`, `DeepSeek-*`, `MiniMax-*`) and removed undocumented `--max-turns`. |
+| `codex` | Not installed | — | Not detected | — | No `codex` executable present on this Windows device. |
+| `copilot`, `cursor`, `opencode` | `<LOCALAPPDATA>\...\copilot.exe`, `cursor-agent.cmd`, `opencode.cmd` | — | `adapter_required` | — | Discovery-only; never executed. |
+
 ## Completion criteria
 
 A green CI matrix, committed lockfile, at least one verified real adapter per claimed platform, redacted smoke evidence and reviewed known limitations. Do not call the full product complete until adaptive planning, isolated file-edit execution, measured routing, external plugin compatibility and stronger process-tree containment are designed and independently tested.
