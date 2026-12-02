@@ -1,6 +1,6 @@
 # Adapter contract (draft v0)
 
-This draft describes the target contract. The Rust trait implements metadata inspection, model listing and execution; provider-native resume/cancellation and the external plugin ABI are not stable public APIs.
+This draft describes the target contract. The Rust trait implements metadata inspection, model listing and execution; provider-native resume/cancellation are not stable public APIs. See [external adapter v1](EXTERNAL_ADAPTERS.md) for the experimental wire protocol.
 
 ## Operations
 
@@ -31,4 +31,4 @@ Distinguish unsupported, unavailable, auth-required, quota-exhausted, policy-den
 
 Every adapter should include documented supported CLI versions, discovery fixtures, model parsing tests, execution fixtures, timeout/cancel tests, failure normalization and policy notes. If permissions cannot be enforced, fail closed. Live smoke tests are explicitly authorized and isolated. No secrets or real account identifiers in fixtures.
 
-Mock adapter is the initial reference implementation target. Codex, Qoder, Antigravity and other CLIs are integration candidates, not yet supported.
+Mock and three built-in CLI adapters are implemented in source. Codex, Qoder and Antigravity compatibility with real installations remains unverified. Other tools may use explicitly registered external adapters or remain discovery-only.

@@ -12,7 +12,7 @@ Status: Technical MVP candidate. Implemented source does not equal verified func
 | P5 | Sequential plan/work/review, routing, budgets | Implemented candidate workflow; dynamic task graphs and worktree isolation pending |
 | P6 | Evidence hashes, checkpoints, resume and human acceptance | Source and tests added; recovery validation pending |
 | P7 | Builder/runner skill guidance and evaluation | Instructions added; measured routing/benchmarks pending |
-| P8 | External adapter plugin protocol | Planned, not implemented |
+| P8 | External adapter plugin protocol | Experimental v1 source and cross-platform fixture; CI and real adapter verification pending |
 
 ## Verification before merge
 
@@ -20,4 +20,4 @@ See [VERIFICATION.md](VERIFICATION.md). Obtain a green build/test matrix, commit
 
 ## Beyond the MVP
 
-Add structured planner-produced task DAGs, isolated edit/test workflows, explicit artifact application, independent reviewer eligibility policies, provider quota/account metadata where official interfaces support it, configurable evidence-based ranking, cross-device local inventory, stronger process containment, and trusted versioned external plugins. Production 24/7 execution requires tested recovery, budgets and permissions. Do not advertise unimplemented features.
+Add structured planner-produced task DAGs, isolated edit/test workflows, explicit artifact application, independent reviewer eligibility policies, provider quota/account metadata where official interfaces support it, configurable evidence-based ranking, cross-device local inventory, stronger process containment, and stronger external plugin compatibility validation. Production 24/7 execution requires tested recovery, budgets and permissions. Do not advertise unimplemented features.

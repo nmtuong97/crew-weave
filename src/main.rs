@@ -147,7 +147,7 @@ fn existing_inventory(registry: &Registry, layout: &store::Layout, project: &pro
         if inventory.schema_version != SCHEMA_VERSION {
             return Err(store::invalid("unsupported inventory schema; run scan").into());
         }
-        inventory.providers.retain(|p| p.status == DiscoveryStatus::AdapterRequired || registry.by_id(&p.id).is_some());
+        inventory.providers.retain(|p| p.status == DiscoveryStatus::AdapterRequired || registry.by_id(&p.id).is_some_and(|a| a.explicit_executable().is_none_or(|exe| *exe == p.executable)));
         Ok(inventory)
     } else {
         Ok(discovery::scan(

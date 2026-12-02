@@ -11,7 +11,7 @@
 | Adapters | Provider-specific discovery, invocation, normalization and capability checks |
 | Infrastructure | Process lifecycle, filesystem safety, checkpointing and logs |
 
-The core depends on contracts, not provider implementations. A provider can serve multiple roles; roles can use multiple providers. Start with a statically registered set of adapters and a mock adapter. External executable plugins are a later option after contract stability.
+The core depends on contracts, not provider implementations. A provider can serve multiple roles; roles can use multiple providers. Start with a statically registered set of adapters and a mock adapter. An experimental external adapter protocol permits explicit per-invocation registration of trusted local executables; no auto-install or project-controlled plugin discovery.
 
 ## Discovery
 

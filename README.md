@@ -50,6 +50,10 @@ cargo run -- providers enable qoder
 
 Use `--probe all` to authorize all registered adapters, or `--path id=/absolute/path` to specify a trusted native executable. On Windows command-script shims are detected but not launched; a native executable is required. Detection is bounded, not an exhaustive whole-disk search. Unknown CLI names cannot be automatically identified.
 
+## External adapters
+
+A trusted local executable can implement the experimental [external adapter protocol v1](docs/EXTERNAL_ADAPTERS.md). Supply `--adapter ID=/absolute/path` on each invocation to register it without rebuilding CrewWeave. Omit that option to remove its eligibility. Native permission and manual approval are required for live execution.
+
 ## Opt-in live workflow
 
 Verify provider terms, native permission settings, executable trust and account availability before running:
@@ -61,7 +65,7 @@ cargo run -- accept RUN_ID --yes
 
 Qoder requires explicit `--native-review`; Antigravity also requires `--allow-manual`. Native-review mode is not a strict read-only sandbox and starts from a temporary directory with the bounded prompt, not the project. Do not use it with untrusted providers or confidential material. No dangerous approval bypass flags are used. Live invocation requires a previously verified executable fingerprint and an unchanged path; re-probe after an update. Codex may report account rate-limit windows and Qoder may report price_factor; missing quota remains unknown. Call limits are not monetary budgets.
 
-Live execution produces draft reports or patch text, not automatically applied code edits or releases. Human acceptance is explicit and requires matching evidence hashes. Architect and assistant are recommendation roles; the MVP workflow runs manager, specialist and reviewer sequentially. A reviewer may share the same model when no independent candidate is eligible.
+Live execution produces draft reports or patch text, not automatically applied code edits or releases. A blocked run writes a local `NEEDS_T3.md` escalation report rather than invoking an architect automatically. Human acceptance is explicit and requires matching evidence hashes. Architect and assistant are recommendation roles; the MVP workflow runs manager, specialist and reviewer sequentially. A reviewer may share the same model when no independent candidate is eligible.
 
 ## Development
 

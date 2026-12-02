@@ -273,7 +273,7 @@ mod tests {
 
     #[test]
     fn registry_is_independent_of_role_assignments() {
-        let names: Vec<_> = registry().iter().map(|adapter| adapter.id()).collect();
+        let names: Vec<_> = registry().iter().map(|adapter| adapter.id().to_owned()).collect();
         assert_eq!(names, vec!["codex", "qoder", "antigravity"]);
         assert!(by_id("unknown").is_none());
     }

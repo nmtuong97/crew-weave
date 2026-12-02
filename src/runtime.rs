@@ -157,6 +157,25 @@ fn save(dir: &Path, state: &mut RunState) -> io::Result<()> {
     store::write_json(&dir.join("state.json"), state)
 }
 
+fn sync_escalation(dir: &Path, state: &RunState) -> io::Result<()> {
+    let report = dir.join("NEEDS_T3.md");
+    if let Some(task) = state.tasks.iter().find(|task| task.status == TaskStatus::Blocked) {
+        let kind = task.error.as_ref().map_or(ErrorKind::Failed, |error| error.kind);
+        let text = format!(
+            "# Human / architect escalation\n\nRun: {}\nTask: {}\nRole: {}\nError: {:?}\nAttempts: {}\nCalls used: {}/{}\n\nNo architect agent was invoked automatically. Inspect the local run state and verified artifact evidence; resolve authorization, availability, provider limits or quality issues before approving a bounded retry. Do not bypass provider policy.\n",
+            state.id, task.id, task.role.name(), kind, task.attempts, state.calls_used, state.policy.max_calls
+        );
+        store::write(&report, text.as_bytes())?;
+    } else {
+        match std::fs::remove_file(&report) {
+            Ok(()) => (),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => (),
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(())
+}
+
 fn artifact_name(task: &Task) -> String {
     format!("{}.md", task.id)
 }
@@ -557,6 +576,7 @@ fn advance(
         state.accepted_by = Some("deterministic mock quality gate".into());
         save(dir, state)?;
     }
+    sync_escalation(dir, state)?;
     Ok(())
 }
 
@@ -667,5 +687,7 @@ mod tests {
         let state = create(&Registry::default(), &layout, &project, "goal", policy, &inventory).unwrap();
         assert!(state.blocked());
         assert_eq!(state.calls_used, 0);
+        let report = layout.run_dir(&state.id, false).unwrap().join("NEEDS_T3.md");
+        assert!(fs::read_to_string(report).unwrap().contains("No architect agent was invoked automatically"));
     }
 }

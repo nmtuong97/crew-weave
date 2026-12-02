@@ -8,6 +8,8 @@ Status: source implemented; evidence pending. Do not label any test as passed be
 
 [Run 46806292400](https://github.com/nmtuong97/crew-weave/actions/runs/46806292400) checked out and compiled successfully on Ubuntu. The first library run passed 12 of 13 tests; an Antigravity model was misclassified because `mini` matched the substring of `gemini`. Clippy also reported a collapsible match, and rustfmt reported formatting differences. The next commit incorporates the CI-generated Cargo.lock and rustfmt output, fixes the tier heuristic to use exact tokens, and addresses the lint. Full matrix revalidation is still required.
 
+[Run 46806790645](https://github.com/nmtuong97/crew-weave/actions/runs/46806790645) passed the full Windows, macOS and Linux matrix for the pre-external-adapter baseline. The newer plugin and escalation changes require their own green matrix.
+
 ## Build gate (macOS, Windows, Linux)
 
 ~~~sh
@@ -48,4 +50,4 @@ For Codex use a three-call read-only report workflow. For Qoder and Antigravity 
 
 ## Completion criteria
 
-A green CI matrix, committed lockfile, at least one verified real adapter per claimed platform, redacted smoke evidence and reviewed known limitations. Do not call the full product complete until adaptive planning, isolated file-edit execution, measured routing, external plugins and stronger process-tree containment are designed and independently tested.
+A green CI matrix, committed lockfile, at least one verified real adapter per claimed platform, redacted smoke evidence and reviewed known limitations. Do not call the full product complete until adaptive planning, isolated file-edit execution, measured routing, external plugin compatibility and stronger process-tree containment are designed and independently tested.

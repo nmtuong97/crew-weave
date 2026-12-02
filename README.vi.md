@@ -49,3 +49,7 @@ Qoder cần thêm --native-review; Antigravity cần thêm --allow-manual. Nativ
 - [Verification](docs/VERIFICATION.md)
 
 Người duy trì: [Mạnh Tường (@nmtuong97)](https://github.com/nmtuong97). Giấy phép [MIT](LICENSE).
+
+## Adapter ngoài
+
+Hỗ trợ giao thức thử nghiệm [External Adapter v1](docs/EXTERNAL_ADAPTERS.md). Chỉ định `--adapter ID=/duong/dan/tuyet/doi` ở mỗi lệnh để thêm executable tin cậy mà không cần biên dịch lại CrewWeave. Bỏ tham số này để loại adapter khỏi danh sách đủ điều kiện. Chạy thật phải chấp thuận quyền native và thủ công; không tự tải hay thực thi chương trình không rõ nguồn gốc. Khi workflow bị chặn, runtime tạo báo cáo `NEEDS_T3.md` để người dùng hoặc kiến trúc sư xử lý.
