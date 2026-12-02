@@ -1,5 +1,6 @@
 use crewweave::{
     adapters::Registry, contracts::*, dag, discovery, project, router, runtime, store, team,
+    workspace,
 };
 use serde::Serialize;
 use std::path::PathBuf;
@@ -23,6 +24,9 @@ Usage:
   crewweave cancel RUN_ID
   crewweave resume RUN_ID [--mock | --live PROVIDERS] [--retry]
   crewweave accept RUN_ID --yes
+  crewweave stage RUN_ID --bundle FILE
+  crewweave promote RUN_ID --yes
+  crewweave rollback RUN_ID --yes
   crewweave --help | --version
 
 Common options: --project PATH (default: current directory)
@@ -55,6 +59,7 @@ struct Options {
     timeout: Option<u64>,
     concurrency: Option<usize>,
     dag: bool,
+    bundle: Option<PathBuf>,
     retry: bool,
     recover_lock: bool,
     yes: bool,
@@ -98,6 +103,7 @@ fn parse(args: &[String]) -> AppResult<Options> {
             "--max-calls" => options.max_calls = Some(next(&mut iter)?.parse()?),
             "--timeout" => options.timeout = Some(next(&mut iter)?.parse()?),
             "--concurrency" => options.concurrency = Some(next(&mut iter)?.parse()?),
+            "--bundle" => options.bundle = Some(PathBuf::from(next(&mut iter)?)),
             "--dag" => options.dag = true,
             "--mock" => options.mock = true,
             "--native-review" => options.native_review = true,
@@ -530,6 +536,23 @@ fn execute(args: &[String]) -> AppResult<bool> {
             } else {
                 emit(&runtime::accept(&layout, id)?)?;
             }
+        }
+        ["stage", id] => {
+            let bundle_path = options
+                .bundle
+                .as_ref()
+                .ok_or_else(|| store::invalid("stage requires --bundle FILE"))?;
+            let bundle: workspace::ArtifactBundle = store::read_json(bundle_path)?;
+            if bundle.run_id != *id {
+                return Err(store::invalid("bundle run_id does not match RUN_ID").into());
+            }
+            emit(&workspace::stage_bundle(&layout, &bundle)?)?;
+        }
+        ["promote", id] if options.yes => {
+            emit(&workspace::promote(&layout, id, None)?)?;
+        }
+        ["rollback", id] if options.yes => {
+            emit(&workspace::rollback(&layout, id)?)?;
         }
         _ => return Err(store::invalid("invalid command; run crewweave --help").into()),
     }
