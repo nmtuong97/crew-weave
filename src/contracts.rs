@@ -1,0 +1,171 @@
+//! Provider-neutral, versioned runtime contracts.
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+
+pub const SCHEMA_VERSION: u32 = 1;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Tier {
+    Economy,
+    Balanced,
+    Expert,
+    Unknown,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DiscoveryStatus {
+    Detected,
+    AdapterRequired,
+    Verified,
+    Blocked,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ErrorKind {
+    Unsupported,
+    Unavailable,
+    AuthRequired,
+    QuotaExhausted,
+    PolicyDenied,
+    Timeout,
+    InvalidOutput,
+    Transient,
+    Failed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentError {
+    pub kind: ErrorKind,
+    pub message: String,
+}
+
+impl AgentError {
+    pub fn new(kind: ErrorKind, message: impl Into<String>) -> Self {
+        Self {
+            kind,
+            message: message.into(),
+        }
+    }
+}
+
+impl std::fmt::Display for AgentError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{:?}: {}", self.kind, self.message)
+    }
+}
+
+impl std::error::Error for AgentError {}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Model {
+    pub id: String,
+    pub display_name: String,
+    pub efforts: Vec<String>,
+    pub tier: Tier,
+    // Tier is a routing estimate, not a provider quality or pricing claim.
+    pub tier_source: String,
+    pub source: String,
+    pub quota_remaining: Option<u64>,
+    pub credit_multiplier: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Executable {
+    pub path: PathBuf,
+    pub bytes: u64,
+    pub modified_ns: u128,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Permission {
+    ReadOnly,
+    WorkspaceWrite,
+    ProviderNativeReview,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Provider {
+    pub id: String,
+    pub executable: Executable,
+    pub status: DiscoveryStatus,
+    pub version: Option<String>,
+    pub models: Vec<Model>,
+    pub permissions: Vec<Permission>,
+    pub manual_by_default: bool,
+    pub error: Option<AgentError>,
+    pub verified_at: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Inventory {
+    pub schema_version: u32,
+    pub scanned_at: u64,
+    pub providers: Vec<Provider>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Role {
+    Architect,
+    Manager,
+    Specialist,
+    Reviewer,
+    Assistant,
+}
+
+impl Role {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Architect => "architect",
+            Self::Manager => "manager",
+            Self::Specialist => "specialist",
+            Self::Reviewer => "reviewer",
+            Self::Assistant => "assistant",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AgentRequest {
+    pub schema_version: u32,
+    pub run_id: String,
+    pub task_id: String,
+    pub role: Role,
+    pub workspace: PathBuf,
+    pub prompt: String,
+    pub model: String,
+    pub effort: Option<String>,
+    pub permission: Permission,
+    pub timeout_seconds: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AgentResult {
+    pub schema_version: u32,
+    pub provider: String,
+    pub model: String,
+    pub response: String,
+    pub session_id: Option<String>,
+    pub elapsed_ms: u128,
+    pub input_tokens: Option<u64>,
+    pub output_tokens: Option<u64>,
+}
+
+pub type AgentOutcome<T> = Result<T, AgentError>;
+
+pub trait AgentAdapter: Send + Sync {
+    fn id(&self) -> &'static str;
+    fn executables(&self) -> &'static [&'static str];
+    fn permissions(&self) -> &'static [Permission];
+    fn manual_by_default(&self) -> bool {
+        false
+    }
+    fn list_models(&self, exe: &Executable, cwd: &std::path::Path)
+        -> AgentOutcome<Vec<Model>>;
+    fn execute(&self, exe: &Executable, request: &AgentRequest)
+        -> AgentOutcome<AgentResult>;
+}
