@@ -1,6 +1,7 @@
 //! Provider-agnostic eligibility and explainable ranking.
 use crate::contracts::*;
 use crate::discovery;
+use crate::journal::{self, ModelMetrics};
 use crate::project::Project;
 use serde::{Deserialize, Serialize};
 
@@ -52,6 +53,31 @@ pub fn rank(
     native_review: bool,
     allow_manual: bool,
     avoid: Option<(&str, &str)>,
+) -> Vec<Candidate> {
+    rank_with_journal(
+        inventory,
+        role,
+        allowed,
+        disabled,
+        permission,
+        native_review,
+        allow_manual,
+        avoid,
+        &[],
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn rank_with_journal(
+    inventory: &Inventory,
+    role: Role,
+    allowed: &[String],
+    disabled: &[String],
+    permission: Permission,
+    native_review: bool,
+    allow_manual: bool,
+    avoid: Option<(&str, &str)>,
+    metrics: &[ModelMetrics],
 ) -> Vec<Candidate> {
     let mut ranked = Vec::new();
     for provider in &inventory.providers {
@@ -124,9 +150,19 @@ pub fn rank(
                 } else {
                     0
                 };
+            let evidence = journal::model_evidence(metrics, &provider.id, &model.id);
+            let quality_adj = match evidence {
+                Some((_, _, rate)) if rate >= 0.8 => 12,
+                Some((_, _, rate)) if rate >= 0.5 => 4,
+                Some((_, _, _)) => -30,
+                None => 0,
+            };
+            // Unacceptable models never win on price.
+            let allow_economy_bonus = evidence.is_none_or(|(_, _, rate)| rate >= 0.5);
             // A verified zero multiplier is a useful signal for low-risk tasks,
             // but it does not guarantee free or unlimited execution.
-            let economy_bonus = if matches!(role, Role::Assistant | Role::Specialist)
+            let economy_bonus = if allow_economy_bonus
+                && matches!(role, Role::Assistant | Role::Specialist)
                 && model.credit_multiplier.as_deref() == Some("0")
                 && model.credit_multiplier_source.is_some()
             {
@@ -134,17 +170,25 @@ pub fn rank(
             } else {
                 0
             };
-            let score = tier_score(role, model.tier) + economy_bonus
+            let score = tier_score(role, model.tier) + economy_bonus + quality_adj
                 - independence_penalty
                 - quota_penalty
                 - if provider.manual_by_default { 5 } else { 0 };
+            let evidence_note = match evidence {
+                Some((n, acc, rate)) => format!(
+                    "measured (n={n}, accepted={acc}, rate={:.0}%)",
+                    rate * 100.0
+                ),
+                None => "heuristic only; unmeasured".to_owned(),
+            };
             ranked.push(Candidate {
                 provider: provider.id.clone(), model: model.id.clone(), effort,
                 permission: actual_permission, score, manual: provider.manual_by_default,
-                rationale: format!("Tier {:?} ({}); account pressure {:?}%; credit multiplier {:?}; model quota {:?}; permission {:?}; {}; score is heuristic, not benchmark.",
+                rationale: format!("Tier {:?} ({}); account pressure {:?}%; credit multiplier {:?}; model quota {:?}; permission {:?}; {}; {}.",
                     model.tier, model.tier_source, pressure, model.credit_multiplier,
                     model.quota_remaining, actual_permission,
-                    if provider.human_handoff_only { "human handoff only; not an automated worker" } else { "subject to live policy" }),
+                    if provider.human_handoff_only { "human handoff only; not an automated worker" } else { "subject to live policy" },
+                    evidence_note),
             });
         }
     }
@@ -352,5 +396,61 @@ mod tests {
             None
         )
         .is_empty());
+    }
+
+    #[test]
+    fn evidence_shifts_routing_and_unacceptable_never_wins_on_price() {
+        let mut cheap_bad = provider("p1", Tier::Economy, false, DiscoveryStatus::Verified);
+        cheap_bad.models[0].id = "cheap-bad".into();
+        cheap_bad.models[0].credit_multiplier = Some("0".into());
+        cheap_bad.models[0].credit_multiplier_source = Some("fixture".into());
+
+        let mut reliable = provider("p2", Tier::Balanced, false, DiscoveryStatus::Verified);
+        reliable.models[0].id = "reliable".into();
+
+        let inventory = Inventory {
+            schema_version: SCHEMA_VERSION,
+            scanned_at: discovery::now(),
+            providers: vec![cheap_bad, reliable],
+        };
+        let metrics = vec![
+            ModelMetrics {
+                provider: "p1".into(),
+                model: "cheap-bad".into(),
+                task_class: "execution".into(),
+                samples: 3,
+                accepted: 0,
+                first_pass_rate: 0.0,
+                avg_rework: 1.0,
+                avg_elapsed_ms: 50,
+                cost_per_accepted: None,
+                measured: true,
+            },
+            ModelMetrics {
+                provider: "p2".into(),
+                model: "reliable".into(),
+                task_class: "execution".into(),
+                samples: 3,
+                accepted: 3,
+                first_pass_rate: 1.0,
+                avg_rework: 0.0,
+                avg_elapsed_ms: 80,
+                cost_per_accepted: None,
+                measured: true,
+            },
+        ];
+        let ranked = rank_with_journal(
+            &inventory,
+            Role::Specialist,
+            &[],
+            &[],
+            Permission::ReadOnly,
+            false,
+            false,
+            None,
+            &metrics,
+        );
+        assert_eq!(ranked[0].model, "reliable");
+        assert!(ranked[0].rationale.contains("measured"));
     }
 }

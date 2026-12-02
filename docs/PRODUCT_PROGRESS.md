@@ -11,6 +11,6 @@ Baseline verified commit: `18a698d85078d3aa20b8961d7e15d5a6159c2d054589f33d9767a
 | 01 | Intelligent Team Builder | PASS | Phase 01 | Implemented manifest inspection in `project.rs`, `src/team.rs` (versioned proposals, validation, diff, digest-bound approval), and `team` CLI subcommands; Gate 01 passed |
 | 02 | Adaptive Task DAG & Scheduler | PASS | Phase 02 | Implemented `src/dag.rs` (TaskGraph validator, parallel branches + join + deterministic tasks + bounded rework + NEEDS_T3 escalation) and `--dag`/`inspect`/`cancel` CLI; Gate 02 passed |
 | 03 | Real Workspace Execution & Promotion | PASS | Phase 03 | Implemented `src/workspace.rs` (Windows path guard, isolated staging, SHA-256 manifest, allowlisted verifiers, promotion & rollback) and `stage`/`promote`/`rollback` CLI; Gate 03 passed |
-| 04 | Evidence-Based Quality & Routing | PENDING | — | Implement `src/journal.rs`, evidence-weighted `router.rs`, `metrics` / `eval --mock` |
+| 04 | Evidence-Based Quality & Routing | PASS | Phase 04 | Implemented `src/journal.rs`, `rank_with_journal` in `src/router.rs`, and `metrics`/`eval --mock` CLI; Gate 04 passed |
 | 05 | Durable Windows Runtime & Budgets | PENDING | — | Implement `src/budget.rs`, `src/ledger.rs`, `queue`, Win32 Job Objects in `src/process.rs` |
 | 06 | Productization, Package & Verification | PENDING | — | Update skills, examples, `scripts/package-windows.ps1`, clean-dir smoke, CI, final live approval |

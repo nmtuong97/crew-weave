@@ -2,6 +2,7 @@ pub mod adapters;
 pub mod contracts;
 pub mod dag;
 pub mod discovery;
+pub mod journal;
 pub mod process;
 pub mod project;
 pub mod router;

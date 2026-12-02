@@ -1,6 +1,6 @@
 use crewweave::{
-    adapters::Registry, contracts::*, dag, discovery, project, router, runtime, store, team,
-    workspace,
+    adapters::Registry, contracts::*, dag, discovery, journal, project, router, runtime, store,
+    team, workspace,
 };
 use serde::Serialize;
 use std::path::PathBuf;
@@ -27,6 +27,8 @@ Usage:
   crewweave stage RUN_ID --bundle FILE
   crewweave promote RUN_ID --yes
   crewweave rollback RUN_ID --yes
+  crewweave metrics
+  crewweave eval --mock
   crewweave --help | --version
 
 Common options: --project PATH (default: current directory)
@@ -553,6 +555,17 @@ fn execute(args: &[String]) -> AppResult<bool> {
         }
         ["rollback", id] if options.yes => {
             emit(&workspace::rollback(&layout, id)?)?;
+        }
+        ["metrics"] => {
+            let entries = journal::load(&layout)?;
+            let summary = journal::summarize(&entries);
+            emit(&serde_json::json!({
+                "entries": entries.len(),
+                "summary": summary,
+            }))?;
+        }
+        ["eval"] if options.mock => {
+            emit(&journal::eval_mock_suite())?;
         }
         _ => return Err(store::invalid("invalid command; run crewweave --help").into()),
     }
