@@ -10,6 +10,8 @@ Publication of this design on main does not merge the integration candidate in P
 
 ADEL is the refined design of the earlier Model Experience Learning (MEL) proposal. This document records the motivation, critical review, architecture, constraints, implementation direction and evaluation plan. It does not change the existing release gate, close review findings, authorize inference or assert measured gains. P1-09 and IT-26–IT-40 below are proposed extension requirements, not retroactive failures of the original GOAL.
 
+**Companion design:** [Model Benchmark & Calibration (MBC)](MODEL_BENCHMARK_CALIBRATION.md) specifies optional initial calibration, capability evidence and provisional playbook seeding before final team approval, plus owner-authorized incremental recalibration. Use the shared profile/evidence contracts below; benchmark observations do not automatically become active rules.
+
 ## 1. Executive summary (Tiếng Việt)
 
 CrewWeave không chỉ cần biết **giao việc cho model nào**, mà còn cần biết **giao việc như thế nào để model đó đạt chất lượng cao nhất**.

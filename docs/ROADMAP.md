@@ -19,3 +19,7 @@ MVP gate: end-to-end project recommendation and mock execution with no provider 
 ## Proposed product extension — adaptive delegation and experience learning
 
 [Adaptive Delegation & Experience Learning (ADEL)](ADAPTIVE_DELEGATION_EXPERIENCE_LEARNING.md) records the design for compact model-profile playbooks, evidence-based round learning, adaptive instructions and bounded curator work. It is a proposed extension (P1-09 / IT-26–IT-40), not an implemented feature or a change to the current release gate. Verify core authorization, artifact quality and authoritative journal outcomes before enabling live learning. Validate incremental value against the no-ADEL and single-agent baselines.
+
+## Proposed product extension — model benchmark and calibration
+
+[Model Benchmark & Calibration (MBC)](MODEL_BENCHMARK_CALIBRATION.md) addresses cold start through optional setup calibration, explicit owner selection/approval and bounded campaigns, task-class evidence, and provisional ADEL experience. It is a proposed extension (P1-10 / IT-41–IT-54), not an implemented feature or a change to the current release gate. Reuse compatible evidence, keep Skip available with zero inference, and validate the benchmark investment against downstream quality and cost. Verify core safety and outcome boundaries before enabling live calibration.
