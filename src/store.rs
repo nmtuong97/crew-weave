@@ -53,7 +53,9 @@ pub fn read(path: &Path) -> io::Result<Vec<u8>> {
 }
 
 pub fn read_json<T: DeserializeOwned>(path: &Path) -> io::Result<T> {
-    serde_json::from_slice(&read(path)?).map_err(|error| invalid(&error.to_string()))
+    let bytes = read(path)?;
+    let slice = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(&bytes);
+    serde_json::from_slice(slice).map_err(|error| invalid(&error.to_string()))
 }
 
 pub fn write(path: &Path, data: &[u8]) -> io::Result<()> {
