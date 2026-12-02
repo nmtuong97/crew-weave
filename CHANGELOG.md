@@ -18,7 +18,7 @@ Notable changes will be recorded here. Releases will follow Semantic Versioning 
 - Isolated per-run staging, strict Windows path safety, SHA-256 artifact manifests, allowlisted verifiers, conflict-checked promotion, and rollback (`src/workspace.rs`, `stage`/`promote`/`rollback`).
 - Local performance journal (`src/journal.rs`), evidence-weighted routing (`rank_with_journal`), and deterministic eval fixtures (`metrics`, `eval --mock`).
 - Shared durable campaign budget ledger (`src/budget.rs`), append-only `events.jsonl` + foreground queue (`src/ledger.rs`), and Win32 Job Object process-tree containment (`src/process.rs`).
-- Windows x64 portable release packaging (`scripts/package-windows.ps1`) and reproducible examples (`examples/software/`, `examples/content/`, `examples/research/`).
+- Production hardening: unified execution gateway (`src/gateway.rs`), separate `ExecutionApproval`, unified Windows path/reparse-point policy (`src/path_policy.rs`), transactional `PromotionJournal` + safe rollback, curated context & opt-in AI team designer, adaptive domain DAG topologies + bounded replan, typed verifiers on `staged_project`, structured `ReviewVerdict`, suspended-process Win32 Job Object containment (`src/process.rs`), idempotent journal & measured routing, real deterministic eval suite, and hardened Qoder parser.
 
 ### Known limitations
 

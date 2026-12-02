@@ -53,9 +53,27 @@ jobs:
         id: format
         if: success() || failure() && steps.rust_toolchain.outcome == 'success'
         run: cargo +stable fmt --all -- --check
-      - name: Build Windows release binary
+      - name: Build, package and smoke-test Windows x64 release binary
         if: matrix.os == 'windows-latest'
-        run: cargo +stable build --release --locked
+        shell: pwsh
+        run: |
+          cargo +stable build --release --locked
+          ./scripts/package-windows.ps1
+          $smoke = Join-Path $env:TEMP ("CrewWeave Thử Nghiệm " + [guid]::NewGuid().ToString("N"))
+          New-Item -ItemType Directory -Path $smoke -Force | Out-Null
+          try {
+            Expand-Archive -Path "dist/crewweave-windows-x64.zip" -DestinationPath $smoke -Force
+            $exe = Join-Path $smoke "crewweave.exe"
+            & $exe --version
+            & $exe --help | Out-Null
+            Push-Location $smoke
+            & $exe init --goal "Smoke test" | Out-Null
+            & $exe run --mock --dag --goal "Smoke test" | Out-Null
+            & $exe eval --mock | Out-Null
+            Pop-Location
+          } finally {
+            Remove-Item -Recurse -Force $smoke -ErrorAction SilentlyContinue
+          }
       - name: Capture formatting candidate for review
         if: always() && matrix.os == 'ubuntu-latest' && steps.format.outcome == 'failure'
         shell: bash

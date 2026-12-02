@@ -288,7 +288,9 @@ pub fn validate_graph(graph: &TaskGraph, team: &TeamProposal, max_calls: u32) ->
             for &next in nexts {
                 let next_d = depth.get(next).copied().unwrap_or(0).max(d + 1);
                 depth.insert(next, next_d);
-                let deg = in_degree.get_mut(next).unwrap();
+                let deg = in_degree
+                    .get_mut(next)
+                    .ok_or_else(|| store::invalid("missing DAG node in topological sort"))?;
                 *deg -= 1;
                 if *deg == 0 {
                     queue.push_back(next);
@@ -1473,12 +1475,17 @@ fn advance_dag(
                             timeout_seconds: task_spec.timeout_seconds,
                         }),
                     };
-                    res_ref.lock().unwrap().push((idx, outcome));
+                    if let Ok(mut guard) = res_ref.lock() {
+                        guard.push((idx, outcome));
+                    }
                 });
             }
         });
 
-        for (idx, outcome) in results.into_inner().unwrap() {
+        let collected = results
+            .into_inner()
+            .map_err(|_| store::invalid("DAG worker mutex poisoned"))?;
+        for (idx, outcome) in collected {
             match outcome {
                 Ok(res) => {
                     let filename = format!("{}.md", state.tasks[idx].spec.id);

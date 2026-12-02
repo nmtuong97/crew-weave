@@ -442,9 +442,9 @@ fn execute(args: &[String]) -> AppResult<bool> {
         ["team", action @ ("show" | "validate" | "approve" | "refresh")] => {
             let budget = options.max_calls.unwrap_or(3).clamp(1, 12);
             let existing = team::load_proposal(&layout).ok();
-            let proposal = match *action {
-                "show" | "validate" | "approve" if existing.is_some() && options.goal.is_none() => {
-                    existing.clone().unwrap()
+            let proposal = match (*action, existing.as_ref()) {
+                ("show" | "validate" | "approve", Some(prop)) if options.goal.is_none() => {
+                    prop.clone()
                 }
                 _ => {
                     let goal = options.goal.clone().unwrap_or_else(|| project.goal.clone());
