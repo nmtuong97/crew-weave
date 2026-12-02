@@ -90,6 +90,103 @@ fn receive(receiver: Receiver<AgentOutcome<String>>, deadline: Instant) -> Agent
         .map_err(|_| AgentError::new(ErrorKind::Timeout, "provider output did not close"))?
 }
 
+#[cfg(windows)]
+mod win_job {
+    use std::os::windows::io::AsRawHandle;
+    use std::process::Child;
+
+    type Handle = *mut std::ffi::c_void;
+    const JOB_OBJECT_EXTENDED_LIMIT_INFORMATION_CLASS: u32 = 9;
+    const JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE: u32 = 0x0000_2000;
+
+    #[repr(C)]
+    #[derive(Default)]
+    struct JobObjectBasicLimitInformation {
+        per_process_user_time_limit: i64,
+        per_job_user_time_limit: i64,
+        limit_flags: u32,
+        minimum_working_set_size: usize,
+        maximum_working_set_size: usize,
+        active_process_limit: u32,
+        affinity: usize,
+        priority_class: u32,
+        scheduling_class: u32,
+    }
+
+    #[repr(C)]
+    #[derive(Default)]
+    struct JobObjectExtendedLimitInformation {
+        basic_limit_information: JobObjectBasicLimitInformation,
+        io_info: [u64; 6],
+        process_memory_limit: usize,
+        job_memory_limit: usize,
+        peak_process_memory_used: usize,
+        peak_job_memory_used: usize,
+    }
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn CreateJobObjectW(
+            lp_job_attributes: *const std::ffi::c_void,
+            lp_name: *const u16,
+        ) -> Handle;
+        fn SetInformationJobObject(
+            h_job: Handle,
+            job_object_information_class: u32,
+            lp_job_object_information: *const std::ffi::c_void,
+            cb_job_object_information_length: u32,
+        ) -> i32;
+        fn AssignProcessToJobObject(h_job: Handle, h_process: Handle) -> i32;
+        fn TerminateJobObject(h_job: Handle, u_exit_code: u32) -> i32;
+        fn CloseHandle(h_object: Handle) -> i32;
+    }
+
+    pub struct JobGuard(Handle);
+
+    impl JobGuard {
+        pub fn attach(child: &Child) -> Option<Self> {
+            unsafe {
+                let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+                if job.is_null() {
+                    return None;
+                }
+                let mut info = JobObjectExtendedLimitInformation::default();
+                info.basic_limit_information.limit_flags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+                let ok_set = SetInformationJobObject(
+                    job,
+                    JOB_OBJECT_EXTENDED_LIMIT_INFORMATION_CLASS,
+                    (&raw const info).cast(),
+                    std::mem::size_of::<JobObjectExtendedLimitInformation>() as u32,
+                );
+                if ok_set == 0 {
+                    CloseHandle(job);
+                    return None;
+                }
+                let ok_assign = AssignProcessToJobObject(job, child.as_raw_handle());
+                if ok_assign == 0 {
+                    CloseHandle(job);
+                    return None;
+                }
+                Some(Self(job))
+            }
+        }
+
+        pub fn terminate(&self) {
+            unsafe {
+                let _ = TerminateJobObject(self.0, 1);
+            }
+        }
+    }
+
+    impl Drop for JobGuard {
+        fn drop(&mut self) {
+            unsafe {
+                let _ = CloseHandle(self.0);
+            }
+        }
+    }
+}
+
 pub fn run(
     exe: &Path,
     cwd: &Path,
@@ -103,6 +200,8 @@ pub fn run(
         .args(args)
         .spawn()
         .map_err(|_| AgentError::new(ErrorKind::Unavailable, "could not start provider CLI"))?;
+    #[cfg(windows)]
+    let _job = win_job::JobGuard::attach(&child);
 
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
@@ -125,6 +224,10 @@ pub fn run(
                 thread::sleep(Duration::from_millis(20));
             }
             Ok(None) => {
+                #[cfg(windows)]
+                if let Some(job) = &_job {
+                    job.terminate();
+                }
                 terminate(&mut child);
                 return Err(AgentError::new(ErrorKind::Timeout, "provider timed out"));
             }

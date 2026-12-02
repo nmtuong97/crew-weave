@@ -1,6 +1,6 @@
 use crewweave::{
-    adapters::Registry, contracts::*, dag, discovery, journal, project, router, runtime, store,
-    team, workspace,
+    adapters::Registry, budget, contracts::*, dag, discovery, journal, ledger, project, router,
+    runtime, store, team, workspace,
 };
 use serde::Serialize;
 use std::path::PathBuf;
@@ -29,6 +29,8 @@ Usage:
   crewweave rollback RUN_ID --yes
   crewweave metrics
   crewweave eval --mock
+  crewweave budget init|status [--max-calls N]
+  crewweave queue add|status|pause|cancel|run [--goal "..."] [--dag] [--mock] [--max-calls N]
   crewweave --help | --version
 
 Common options: --project PATH (default: current directory)
@@ -566,6 +568,77 @@ fn execute(args: &[String]) -> AppResult<bool> {
         }
         ["eval"] if options.mock => {
             emit(&journal::eval_mock_suite())?;
+        }
+        ["budget", "init"] => {
+            let max_calls = options.max_calls.unwrap_or(12);
+            emit(&budget::init_campaign(&layout, "default", max_calls, None)?)?;
+        }
+        ["budget", "status"] => {
+            emit(&budget::list_campaigns(&layout)?)?;
+        }
+        ["queue", "add"] => {
+            let goal = options
+                .goal
+                .as_deref()
+                .filter(|g| !g.trim().is_empty())
+                .ok_or_else(|| store::invalid("queue add requires --goal"))?;
+            let item = ledger::enqueue(
+                &layout,
+                goal,
+                options.dag,
+                options.mock,
+                options.max_calls.unwrap_or(3),
+            )?;
+            emit(&item)?;
+        }
+        ["queue", "status"] => {
+            emit(&ledger::load_queue(&layout)?)?;
+        }
+        ["queue", "pause"] => {
+            emit(&ledger::set_paused(&layout, true)?)?;
+        }
+        ["queue", "cancel"] => {
+            emit(&ledger::cancel_pending(&layout)?)?;
+        }
+        ["queue", "run"] => {
+            let mut q = ledger::set_paused(&layout, false)?;
+            for item in &mut q.items {
+                if item.status != ledger::QueueItemStatus::Pending {
+                    continue;
+                }
+                if !item.mock {
+                    item.status = ledger::QueueItemStatus::Paused;
+                    continue;
+                }
+                let p = project::inspect(
+                    &layout.project,
+                    &item.goal,
+                    project.disabled_providers.clone(),
+                );
+                let pol = runtime::Policy {
+                    mock: true,
+                    approved_providers: vec![],
+                    native_review: false,
+                    allow_manual: false,
+                    max_calls: item.max_calls.max(3),
+                    timeout_seconds: 60,
+                };
+                let inv = Inventory {
+                    schema_version: SCHEMA_VERSION,
+                    scanned_at: discovery::now(),
+                    providers: vec![],
+                };
+                let run_id = if item.dag {
+                    dag::create_dag_run(&registry, &layout, &p, &item.goal, pol, &inv, 1)?.id
+                } else {
+                    runtime::create(&registry, &layout, &p, &item.goal, pol, &inv)?.id
+                };
+                let _ = ledger::append_event(&layout, &run_id, "queue_completed", "mock");
+                item.run_id = Some(run_id);
+                item.status = ledger::QueueItemStatus::Completed;
+            }
+            ledger::save_queue(&layout, &q)?;
+            emit(&q)?;
         }
         _ => return Err(store::invalid("invalid command; run crewweave --help").into()),
     }
