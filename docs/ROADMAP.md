@@ -25,6 +25,10 @@
 
 The master GOAL specifies measurable gates for every phase. Record actual progress in docs/PRODUCT_PROGRESS.md during implementation. Source implementation alone does not count as acceptance. Use mock/fixture coverage for routine CI and owner-authorized live tests for materially changed Qoder workflows.
 
+## Proposed product extension — adaptive delegation and experience learning
+
+[Adaptive Delegation & Experience Learning (ADEL)](ADAPTIVE_DELEGATION_EXPERIENCE_LEARNING.md) records the design for compact model-profile playbooks, evidence-based round learning, adaptive instructions and bounded curator work. It is a proposed extension (P1-09 / IT-26–IT-40), not an implemented feature or a change to the current release gate. Verify core authorization, artifact quality and authoritative journal outcomes before enabling live learning. Validate incremental value against the no-ADEL and single-agent baselines.
+
 ## Release gate
 
 Target a complete Windows product only when all required GOAL gates pass. A versioned release candidate can be prepared for review without publishing. Do not merge, tag or publish without maintainer authorization and review. Optional providers, additional operating systems, GUI, cross-device execution, a Windows service and actual-cost benchmarks lacking reliable data/consent must not block the Windows product. Unknown usage is not a cost claim.
