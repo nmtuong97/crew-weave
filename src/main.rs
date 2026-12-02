@@ -1,5 +1,5 @@
 use crewweave::{
-    adapters::Registry, contracts::*, discovery, project, router, runtime, store, team,
+    adapters::Registry, contracts::*, dag, discovery, project, router, runtime, store, team,
 };
 use serde::Serialize;
 use std::path::PathBuf;
@@ -16,9 +16,11 @@ Usage:
   crewweave recommend [--goal "..."]
   crewweave team show|validate|approve|refresh [--goal "..."] [--max-calls N] [--yes]
   crewweave providers list|enable|disable [provider]
-  crewweave run --goal "..." [--mock]
-  crewweave run --goal "..." --live codex,qoder --max-calls 3
+  crewweave run --goal "..." [--mock] [--dag] [--concurrency N]
+  crewweave run --goal "..." --live codex,qoder --max-calls 3 [--dag]
   crewweave status RUN_ID
+  crewweave inspect RUN_ID
+  crewweave cancel RUN_ID
   crewweave resume RUN_ID [--mock | --live PROVIDERS] [--retry]
   crewweave accept RUN_ID --yes
   crewweave --help | --version
@@ -51,6 +53,8 @@ struct Options {
     allow_manual: bool,
     max_calls: Option<u32>,
     timeout: Option<u64>,
+    concurrency: Option<usize>,
+    dag: bool,
     retry: bool,
     recover_lock: bool,
     yes: bool,
@@ -93,6 +97,8 @@ fn parse(args: &[String]) -> AppResult<Options> {
             }
             "--max-calls" => options.max_calls = Some(next(&mut iter)?.parse()?),
             "--timeout" => options.timeout = Some(next(&mut iter)?.parse()?),
+            "--concurrency" => options.concurrency = Some(next(&mut iter)?.parse()?),
+            "--dag" => options.dag = true,
             "--mock" => options.mock = true,
             "--native-review" => options.native_review = true,
             "--allow-manual" => options.allow_manual = true,
@@ -445,15 +451,55 @@ fn execute(args: &[String]) -> AppResult<bool> {
             project = project::inspect(&layout.project, goal, project.disabled_providers.clone());
             let policy = policy(&registry, &options)?;
             let inventory = live_inventory(&registry, &layout, &project, &policy, &options)?;
-            let state = runtime::create(&registry, &layout, &project, goal, policy, &inventory)?;
-            emit(&state)?;
-            return Ok(!state.blocked());
+            if options.dag {
+                let state = dag::create_dag_run(
+                    &registry,
+                    &layout,
+                    &project,
+                    goal,
+                    policy,
+                    &inventory,
+                    options.concurrency.unwrap_or(1),
+                )?;
+                emit(&state)?;
+                return Ok(!state.blocked());
+            } else {
+                let state =
+                    runtime::create(&registry, &layout, &project, goal, policy, &inventory)?;
+                emit(&state)?;
+                return Ok(!state.blocked());
+            }
         }
-        ["status", id] => {
-            emit(&runtime::load(&layout, id)?)?;
+        ["status", id] | ["inspect", id] => {
+            if let Ok(dag_state) = dag::load_dag(&layout, id) {
+                emit(&dag_state)?;
+            } else {
+                emit(&runtime::load(&layout, id)?)?;
+            }
+        }
+        ["cancel", id] => {
+            emit(&dag::cancel_dag_run(&layout, id)?)?;
         }
         ["resume", id] => {
             let policy = policy(&registry, &options)?;
+            if let Ok(dag_state) = dag::load_dag(&layout, id) {
+                if dag_state.policy != policy {
+                    return Err(
+                        store::invalid("repeat the original run policy before resuming").into(),
+                    );
+                }
+                let inventory = live_inventory(&registry, &layout, &project, &policy, &options)?;
+                let resumed = dag::resume_dag_run(
+                    &registry,
+                    &layout,
+                    id,
+                    &inventory,
+                    options.retry,
+                    options.recover_lock,
+                )?;
+                emit(&resumed)?;
+                return Ok(!resumed.blocked());
+            }
             let state = runtime::load(&layout, id)?;
             if state.policy != policy {
                 return Err(
@@ -475,7 +521,15 @@ fn execute(args: &[String]) -> AppResult<bool> {
             return Ok(!resumed.blocked());
         }
         ["accept", id] if options.yes => {
-            emit(&runtime::accept(&layout, id)?)?;
+            if dag::load_dag(&layout, id).is_ok() {
+                emit(&dag::accept_dag_run(
+                    &layout,
+                    id,
+                    "explicit local human acceptance",
+                )?)?;
+            } else {
+                emit(&runtime::accept(&layout, id)?)?;
+            }
         }
         _ => return Err(store::invalid("invalid command; run crewweave --help").into()),
     }

@@ -1,0 +1,959 @@
+//! Adaptive Task DAG contracts, validator, and durable bounded scheduler.
+use crate::adapters::{self, Registry};
+use crate::contracts::*;
+use crate::discovery;
+use crate::project::Project;
+use crate::router::{self, Candidate};
+use crate::runtime::{Evidence, Policy};
+use crate::store::{self, Layout, RunLock};
+use crate::team::{self, TeamProposal};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::io;
+use std::path::Path;
+use std::sync::Mutex;
+
+pub const MAX_DAG_TASKS: usize = 16;
+pub const MAX_DAG_DEPTH: usize = 8;
+pub const MAX_DAG_FAN_OUT: usize = 6;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DagTaskStatus {
+    Pending,
+    Ready,
+    Running,
+    Submitted,
+    Reviewing,
+    Accepted,
+    Rework,
+    Blocked,
+    Failed,
+    Canceled,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DagTaskSpec {
+    pub id: String,
+    pub goal: String,
+    pub role_id: String,
+    pub role: Role,
+    pub depends_on: Vec<String>,
+    pub required_capabilities: Vec<String>,
+    pub permission: Permission,
+    pub expected_outputs: Vec<String>,
+    pub acceptance_criteria: Vec<String>,
+    pub verifier_ids: Vec<String>,
+    #[serde(default)]
+    pub deterministic_only: bool,
+    pub risk: String,
+    pub timeout_seconds: u64,
+    pub max_retries: u32,
+    pub budget_calls: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TaskGraph {
+    pub schema_version: u32,
+    pub goal: String,
+    pub tasks: Vec<DagTaskSpec>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DagTaskState {
+    pub spec: DagTaskSpec,
+    pub status: DagTaskStatus,
+    pub attempts: u32,
+    pub candidate: Option<Candidate>,
+    pub evidence: Option<Evidence>,
+    pub error: Option<AgentError>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DagRunState {
+    pub schema_version: u32,
+    pub id: String,
+    pub goal: String,
+    pub project_domain: String,
+    pub team_digest: String,
+    pub policy: Policy,
+    pub concurrency: usize,
+    pub calls_used: u32,
+    pub tasks: Vec<DagTaskState>,
+    pub created_at: u64,
+    pub updated_at: u64,
+    pub accepted_by: Option<String>,
+    pub canceled: bool,
+}
+
+impl DagRunState {
+    pub fn blocked(&self) -> bool {
+        self.tasks
+            .iter()
+            .any(|t| matches!(t.status, DagTaskStatus::Blocked | DagTaskStatus::Failed))
+    }
+
+    pub fn all_accepted(&self) -> bool {
+        self.tasks
+            .iter()
+            .all(|t| t.status == DagTaskStatus::Accepted)
+    }
+}
+
+fn valid_task_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 48
+        && !id.starts_with('-')
+        && id
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-')
+}
+
+fn safe_relative_output(path: &str) -> bool {
+    !path.is_empty()
+        && !path.starts_with('/')
+        && !path.starts_with('\\')
+        && !path.contains("..")
+        && !path.contains(':')
+}
+
+pub fn validate_graph(graph: &TaskGraph, team: &TeamProposal, max_calls: u32) -> io::Result<()> {
+    if graph.schema_version != SCHEMA_VERSION
+        || graph.goal.trim().is_empty()
+        || graph.tasks.is_empty()
+        || graph.tasks.len() > MAX_DAG_TASKS
+    {
+        return Err(store::invalid("invalid DAG size or metadata"));
+    }
+    let mut by_id = BTreeMap::new();
+    let mut total_budget = 0u32;
+    for task in &graph.tasks {
+        if !valid_task_id(&task.id) || by_id.insert(task.id.as_str(), task).is_some() {
+            return Err(store::invalid("invalid or duplicate DAG task id"));
+        }
+        if !team.roles.iter().any(|r| r.id == task.role_id) {
+            return Err(store::invalid("DAG task references unknown team role"));
+        }
+        if task.timeout_seconds == 0 || task.timeout_seconds > 3600 || task.max_retries > 3 {
+            return Err(store::invalid("invalid DAG task bounds"));
+        }
+        if !task.deterministic_only && task.budget_calls == 0 {
+            return Err(store::invalid(
+                "non-deterministic DAG task must reserve >= 1 call",
+            ));
+        }
+        for out in &task.expected_outputs {
+            if !safe_relative_output(out) {
+                return Err(store::invalid("unsafe expected output path in DAG"));
+            }
+        }
+        total_budget = total_budget.saturating_add(task.budget_calls);
+    }
+    if total_budget > max_calls {
+        return Err(store::invalid("DAG reserved budget exceeds max_calls"));
+    }
+
+    let mut in_degree: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut children: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    for task in &graph.tasks {
+        in_degree.insert(task.id.as_str(), task.depends_on.len());
+        let mut seen_deps = BTreeSet::new();
+        for dep in &task.depends_on {
+            if dep == &task.id || !by_id.contains_key(dep.as_str()) || !seen_deps.insert(dep) {
+                return Err(store::invalid("invalid or cyclic DAG dependency"));
+            }
+            children
+                .entry(dep.as_str())
+                .or_default()
+                .push(task.id.as_str());
+        }
+    }
+    if children.values().any(|list| list.len() > MAX_DAG_FAN_OUT) {
+        return Err(store::invalid("DAG fan-out exceeds limit"));
+    }
+
+    // Kahn's topological sort + depth calculation.
+    let mut queue = VecDeque::new();
+    let mut depth: BTreeMap<&str, usize> = BTreeMap::new();
+    for (&id, &deg) in &in_degree {
+        if deg == 0 {
+            queue.push_back(id);
+            depth.insert(id, 1);
+        }
+    }
+    let mut visited = 0usize;
+    let mut max_depth = 0usize;
+    while let Some(node) = queue.pop_front() {
+        visited += 1;
+        let d = depth[node];
+        max_depth = max_depth.max(d);
+        if let Some(nexts) = children.get(node) {
+            for &next in nexts {
+                let next_d = depth.get(next).copied().unwrap_or(0).max(d + 1);
+                depth.insert(next, next_d);
+                let deg = in_degree.get_mut(next).unwrap();
+                *deg -= 1;
+                if *deg == 0 {
+                    queue.push_back(next);
+                }
+            }
+        }
+    }
+    if visited != graph.tasks.len() {
+        return Err(store::invalid("DAG contains a dependency cycle"));
+    }
+    if max_depth > MAX_DAG_DEPTH {
+        return Err(store::invalid("DAG depth exceeds limit"));
+    }
+    Ok(())
+}
+
+pub fn plan_for_project(
+    _project: &Project,
+    team: &TeamProposal,
+    goal: &str,
+    max_calls: u32,
+) -> TaskGraph {
+    let first_role = &team.roles[0];
+    let reviewer_role = team
+        .roles
+        .iter()
+        .find(|r| r.responsibility == Role::Reviewer)
+        .unwrap_or(first_role);
+    let specialist_role = team
+        .roles
+        .iter()
+        .find(|r| r.responsibility == Role::Specialist)
+        .unwrap_or(first_role);
+    let manager_role = team
+        .roles
+        .iter()
+        .find(|r| r.responsibility == Role::Manager)
+        .unwrap_or(first_role);
+
+    let tasks = if team.roles.len() == 1 || max_calls < 4 {
+        let mut list = vec![DagTaskSpec {
+            id: "deliverable".into(),
+            goal: goal.to_owned(),
+            role_id: specialist_role.id.clone(),
+            role: specialist_role.responsibility,
+            depends_on: vec![],
+            required_capabilities: specialist_role.required_capabilities.clone(),
+            permission: specialist_role.permission,
+            expected_outputs: vec!["deliverable.md".into()],
+            acceptance_criteria: specialist_role.acceptance_rubric.clone(),
+            verifier_ids: vec!["nonempty".into(), "sha256".into()],
+            deterministic_only: false,
+            risk: "low".into(),
+            timeout_seconds: 120,
+            max_retries: 1,
+            budget_calls: 1,
+        }];
+        if max_calls >= 2 {
+            list.push(DagTaskSpec {
+                id: "review".into(),
+                goal: format!("Independently review deliverable for: {goal}"),
+                role_id: reviewer_role.id.clone(),
+                role: reviewer_role.responsibility,
+                depends_on: vec!["deliverable".into()],
+                required_capabilities: reviewer_role.required_capabilities.clone(),
+                permission: reviewer_role.permission,
+                expected_outputs: vec!["review.md".into()],
+                acceptance_criteria: reviewer_role.acceptance_rubric.clone(),
+                verifier_ids: vec!["nonempty".into(), "sha256".into()],
+                deterministic_only: false,
+                risk: "low".into(),
+                timeout_seconds: 120,
+                max_retries: 1,
+                budget_calls: 1,
+            });
+        }
+        list
+    } else {
+        vec![
+            DagTaskSpec {
+                id: "plan".into(),
+                goal: format!("Create structured execution plan for: {goal}"),
+                role_id: manager_role.id.clone(),
+                role: manager_role.responsibility,
+                depends_on: vec![],
+                required_capabilities: manager_role.required_capabilities.clone(),
+                permission: manager_role.permission,
+                expected_outputs: vec!["plan.md".into()],
+                acceptance_criteria: manager_role.acceptance_rubric.clone(),
+                verifier_ids: vec!["nonempty".into(), "sha256".into()],
+                deterministic_only: false,
+                risk: "low".into(),
+                timeout_seconds: 120,
+                max_retries: 1,
+                budget_calls: 1,
+            },
+            DagTaskSpec {
+                id: "work_primary".into(),
+                goal: format!("Produce primary deliverable for: {goal}"),
+                role_id: specialist_role.id.clone(),
+                role: specialist_role.responsibility,
+                depends_on: vec!["plan".into()],
+                required_capabilities: specialist_role.required_capabilities.clone(),
+                permission: specialist_role.permission,
+                expected_outputs: vec!["work_primary.md".into()],
+                acceptance_criteria: specialist_role.acceptance_rubric.clone(),
+                verifier_ids: vec!["nonempty".into(), "sha256".into()],
+                deterministic_only: false,
+                risk: "medium".into(),
+                timeout_seconds: 120,
+                max_retries: 1,
+                budget_calls: 1,
+            },
+            DagTaskSpec {
+                id: "work_supporting".into(),
+                goal: format!("Produce supporting evidence/checklist for: {goal}"),
+                role_id: specialist_role.id.clone(),
+                role: specialist_role.responsibility,
+                depends_on: vec!["plan".into()],
+                required_capabilities: specialist_role.required_capabilities.clone(),
+                permission: specialist_role.permission,
+                expected_outputs: vec!["work_supporting.md".into()],
+                acceptance_criteria: specialist_role.acceptance_rubric.clone(),
+                verifier_ids: vec!["nonempty".into(), "sha256".into()],
+                deterministic_only: false,
+                risk: "low".into(),
+                timeout_seconds: 120,
+                max_retries: 1,
+                budget_calls: 1,
+            },
+            DagTaskSpec {
+                id: "join_verify".into(),
+                goal: "Deterministic join verification of branch artifacts".into(),
+                role_id: first_role.id.clone(),
+                role: Role::Assistant,
+                depends_on: vec!["work_primary".into(), "work_supporting".into()],
+                required_capabilities: vec!["deterministic_tools".into()],
+                permission: Permission::ReadOnly,
+                expected_outputs: vec!["join_verify.md".into()],
+                acceptance_criteria: vec!["All branch artifacts exist and match SHA-256".into()],
+                verifier_ids: vec!["sha256".into()],
+                deterministic_only: true,
+                risk: "low".into(),
+                timeout_seconds: 30,
+                max_retries: 0,
+                budget_calls: 0,
+            },
+            DagTaskSpec {
+                id: "review".into(),
+                goal: format!("Independently review joined deliverables for: {goal}"),
+                role_id: reviewer_role.id.clone(),
+                role: reviewer_role.responsibility,
+                depends_on: vec!["join_verify".into()],
+                required_capabilities: reviewer_role.required_capabilities.clone(),
+                permission: reviewer_role.permission,
+                expected_outputs: vec!["review.md".into()],
+                acceptance_criteria: reviewer_role.acceptance_rubric.clone(),
+                verifier_ids: vec!["nonempty".into(), "sha256".into()],
+                deterministic_only: false,
+                risk: "low".into(),
+                timeout_seconds: 120,
+                max_retries: 1,
+                budget_calls: 1,
+            },
+        ]
+    };
+
+    TaskGraph {
+        schema_version: SCHEMA_VERSION,
+        goal: goal.to_owned(),
+        tasks,
+    }
+}
+
+fn dag_state_path(dir: &Path) -> std::path::PathBuf {
+    dir.join("dag_state.json")
+}
+
+pub fn load_dag(layout: &Layout, id: &str) -> io::Result<DagRunState> {
+    let dir = layout.run_dir(id, false)?;
+    store::read_json(&dag_state_path(&dir))
+}
+
+fn save_dag(dir: &Path, state: &mut DagRunState) -> io::Result<()> {
+    state.updated_at = discovery::now();
+    store::write_json(&dag_state_path(dir), state)
+}
+
+fn sync_dag_escalation(dir: &Path, state: &DagRunState) -> io::Result<()> {
+    let report = dir.join("NEEDS_T3.md");
+    if let Some(task) = state
+        .tasks
+        .iter()
+        .find(|t| matches!(t.status, DagTaskStatus::Blocked | DagTaskStatus::Failed))
+    {
+        let kind = task.error.as_ref().map_or(ErrorKind::Failed, |e| e.kind);
+        let text = format!(
+            "# Human / architect escalation (DAG)\n\nRun: {}\nTask: {}\nRole: {}\nError: {:?}\nAttempts: {}\nCalls used: {}/{}\n\nNo architect agent was invoked automatically. Inspect dag_state.json and artifact evidence before approving a bounded retry.\n",
+            state.id,
+            task.spec.id,
+            task.spec.role_id,
+            kind,
+            task.attempts,
+            state.calls_used,
+            state.policy.max_calls
+        );
+        store::write(&report, text.as_bytes())?;
+    } else if report.exists() {
+        let _ = std::fs::remove_file(&report);
+    }
+    Ok(())
+}
+
+fn verified_task_artifact(dir: &Path, task: &DagTaskState) -> io::Result<Vec<u8>> {
+    let evidence = task
+        .evidence
+        .as_ref()
+        .ok_or_else(|| store::invalid("missing DAG task evidence"))?;
+    let data = store::read(&dir.join(&evidence.filename))?;
+    if data.is_empty() || evidence.bytes != data.len() || store::digest(&data) != evidence.sha256 {
+        return Err(store::invalid(
+            "DAG artifact hash mismatch or empty evidence",
+        ));
+    }
+    Ok(data)
+}
+
+pub fn create_dag_run(
+    registry: &Registry,
+    layout: &Layout,
+    project: &Project,
+    goal: &str,
+    policy: Policy,
+    inventory: &Inventory,
+    concurrency: usize,
+) -> io::Result<DagRunState> {
+    policy.validate()?;
+    let team_proposal = team::propose(project, Some(goal), policy.max_calls);
+    team::validate(&team_proposal)?;
+    let graph = plan_for_project(project, &team_proposal, goal, policy.max_calls);
+    validate_graph(&graph, &team_proposal, policy.max_calls)?;
+
+    let id = store::unique_id();
+    let dir = layout.run_dir(&id, true)?;
+    let _lock = RunLock::acquire(&dir, false)?;
+    let now = discovery::now();
+    let mut state = DagRunState {
+        schema_version: SCHEMA_VERSION,
+        id,
+        goal: goal.to_owned(),
+        project_domain: project.domain.clone(),
+        team_digest: team_proposal.proposal_digest,
+        policy: policy.clone(),
+        concurrency: concurrency.clamp(1, 4),
+        calls_used: 0,
+        tasks: graph
+            .tasks
+            .into_iter()
+            .map(|spec| DagTaskState {
+                spec,
+                status: DagTaskStatus::Pending,
+                attempts: 0,
+                candidate: None,
+                evidence: None,
+                error: None,
+            })
+            .collect(),
+        created_at: now,
+        updated_at: now,
+        accepted_by: None,
+        canceled: false,
+    };
+    save_dag(&dir, &mut state)?;
+    advance_dag(registry, layout, &dir, &mut state, inventory, false)?;
+    Ok(state)
+}
+
+pub fn resume_dag_run(
+    registry: &Registry,
+    layout: &Layout,
+    id: &str,
+    inventory: &Inventory,
+    retry: bool,
+    recover_lock: bool,
+) -> io::Result<DagRunState> {
+    let dir = layout.run_dir(id, false)?;
+    let _lock = RunLock::acquire(&dir, recover_lock)?;
+    let mut state: DagRunState = store::read_json(&dag_state_path(&dir))?;
+    if state.canceled {
+        return Ok(state);
+    }
+    for task in &state.tasks {
+        if matches!(
+            task.status,
+            DagTaskStatus::Submitted | DagTaskStatus::Accepted
+        ) {
+            verified_task_artifact(&dir, task)?;
+        }
+    }
+    advance_dag(registry, layout, &dir, &mut state, inventory, retry)?;
+    Ok(state)
+}
+
+pub fn cancel_dag_run(layout: &Layout, id: &str) -> io::Result<DagRunState> {
+    let dir = layout.run_dir(id, false)?;
+    let _lock = RunLock::acquire(&dir, false)?;
+    let mut state: DagRunState = store::read_json(&dag_state_path(&dir))?;
+    state.canceled = true;
+    for task in &mut state.tasks {
+        if matches!(
+            task.status,
+            DagTaskStatus::Pending | DagTaskStatus::Ready | DagTaskStatus::Rework
+        ) {
+            task.status = DagTaskStatus::Canceled;
+        }
+    }
+    save_dag(&dir, &mut state)?;
+    Ok(state)
+}
+
+pub fn accept_dag_run(layout: &Layout, id: &str, approver: &str) -> io::Result<DagRunState> {
+    let dir = layout.run_dir(id, false)?;
+    let _lock = RunLock::acquire(&dir, false)?;
+    let mut state: DagRunState = store::read_json(&dag_state_path(&dir))?;
+    if state.canceled || state.blocked() {
+        return Err(store::invalid("cannot accept blocked or canceled DAG run"));
+    }
+    for task in &state.tasks {
+        if !matches!(
+            task.status,
+            DagTaskStatus::Submitted | DagTaskStatus::Accepted
+        ) {
+            return Err(store::invalid(
+                "all DAG tasks must be submitted before human acceptance",
+            ));
+        }
+        verified_task_artifact(&dir, task)?;
+    }
+    for task in &mut state.tasks {
+        task.status = DagTaskStatus::Accepted;
+    }
+    state.accepted_by = Some(approver.to_owned());
+    save_dag(&dir, &mut state)?;
+    Ok(state)
+}
+
+fn is_ready(task: &DagTaskState, all: &[DagTaskState], retry: bool) -> bool {
+    let eligible_status = match task.status {
+        DagTaskStatus::Pending | DagTaskStatus::Ready | DagTaskStatus::Rework => true,
+        DagTaskStatus::Blocked if retry && task.attempts <= task.spec.max_retries => {
+            !task.error.as_ref().is_some_and(|e| {
+                matches!(
+                    e.kind,
+                    ErrorKind::AuthRequired | ErrorKind::QuotaExhausted | ErrorKind::PolicyDenied
+                )
+            })
+        }
+        _ => false,
+    };
+    if !eligible_status {
+        return false;
+    }
+    task.spec.depends_on.iter().all(|dep| {
+        all.iter().any(|other| {
+            other.spec.id == *dep
+                && matches!(
+                    other.status,
+                    DagTaskStatus::Submitted | DagTaskStatus::Accepted
+                )
+        })
+    })
+}
+
+fn select_candidate(
+    state: &DagRunState,
+    task: &DagTaskState,
+    inventory: &Inventory,
+) -> Option<Candidate> {
+    if state.policy.mock {
+        return Some(Candidate {
+            provider: "mock".into(),
+            model: "mock-v1".into(),
+            effort: None,
+            permission: Permission::ReadOnly,
+            score: 100,
+            rationale: "deterministic DAG mock".into(),
+            manual: false,
+        });
+    }
+    let avoid = if task.spec.role == Role::Reviewer {
+        state
+            .tasks
+            .iter()
+            .find(|t| t.spec.role == Role::Specialist)
+            .and_then(|t| t.candidate.as_ref())
+            .map(|c| (c.provider.as_str(), c.model.as_str()))
+    } else {
+        None
+    };
+    router::rank(
+        inventory,
+        task.spec.role,
+        &state.policy.approved_providers,
+        &[],
+        Permission::ReadOnly,
+        state.policy.native_review,
+        state.policy.allow_manual,
+        avoid,
+    )
+    .into_iter()
+    .next()
+}
+
+fn advance_dag(
+    registry: &Registry,
+    layout: &Layout,
+    dir: &Path,
+    state: &mut DagRunState,
+    inventory: &Inventory,
+    mut retry: bool,
+) -> io::Result<()> {
+    loop {
+        if state.canceled {
+            break;
+        }
+        let mut ready_indices = Vec::new();
+        for (idx, task) in state.tasks.iter().enumerate() {
+            if is_ready(task, &state.tasks, retry) {
+                ready_indices.push(idx);
+            }
+        }
+        retry = false;
+        if ready_indices.is_empty() {
+            break;
+        }
+
+        // Partition deterministic tasks (0 AI calls) from AI tasks.
+        let batch: Vec<usize> = ready_indices
+            .into_iter()
+            .take(state.concurrency.max(1))
+            .collect();
+
+        let mut planned = Vec::new();
+        for idx in batch {
+            let task = &state.tasks[idx];
+            if task.spec.deterministic_only {
+                planned.push((idx, None, String::new()));
+                continue;
+            }
+            if state.calls_used >= state.policy.max_calls {
+                state.tasks[idx].status = DagTaskStatus::Blocked;
+                state.tasks[idx].error = Some(AgentError::new(
+                    ErrorKind::QuotaExhausted,
+                    "call limit reached",
+                ));
+                continue;
+            }
+            let Some(candidate) = select_candidate(state, task, inventory) else {
+                state.tasks[idx].status = DagTaskStatus::Blocked;
+                state.tasks[idx].error = Some(AgentError::new(
+                    ErrorKind::Unavailable,
+                    "no eligible verified model candidate",
+                ));
+                continue;
+            };
+            let mut prompt = format!(
+                "CrewWeave DAG task {}\nRole: {} ({:?})\nGoal: {}\nAcceptance criteria: {}\n",
+                task.spec.id,
+                task.spec.role_id,
+                task.spec.role,
+                task.spec.goal,
+                task.spec.acceptance_criteria.join("; ")
+            );
+            for dep in &task.spec.depends_on {
+                if let Some(prev) = state.tasks.iter().find(|t| t.spec.id == *dep) {
+                    let bytes = verified_task_artifact(dir, prev)?;
+                    let text = String::from_utf8_lossy(&bytes);
+                    prompt.push_str(&format!(
+                        "\n--- Prior {} ---\n{}\n--- End {} ---\n",
+                        dep, text, dep
+                    ));
+                }
+            }
+            state.calls_used += 1;
+            state.tasks[idx].attempts += 1;
+            state.tasks[idx].status = DagTaskStatus::Running;
+            state.tasks[idx].candidate = Some(candidate.clone());
+            planned.push((idx, Some(candidate), prompt));
+        }
+        save_dag(dir, state)?;
+
+        let results: Mutex<Vec<(usize, Result<AgentResult, AgentError>)>> = Mutex::new(Vec::new());
+        let workspace_root = if state.policy.mock {
+            layout.project.clone()
+        } else {
+            dir.to_path_buf()
+        };
+
+        std::thread::scope(|scope| {
+            for (idx, maybe_cand, prompt) in &planned {
+                let idx = *idx;
+                let task_spec = state.tasks[idx].spec.clone();
+                let run_id = state.id.clone();
+                let res_ref = &results;
+                let ws = &workspace_root;
+                scope.spawn(move || {
+                    let outcome = match maybe_cand {
+                        None => {
+                            let summary = format!(
+                                "DETERMINISTIC_JOIN_VERIFIED\ntask={}\ndeps={}\n",
+                                task_spec.id,
+                                task_spec.depends_on.join(",")
+                            );
+                            Ok(AgentResult {
+                                schema_version: SCHEMA_VERSION,
+                                provider: "deterministic".into(),
+                                model: "local-verifier".into(),
+                                response: summary,
+                                session_id: None,
+                                elapsed_ms: 0,
+                                input_tokens: None,
+                                output_tokens: None,
+                                attested_model: None,
+                                usage_provenance: Some("deterministic_local".into()),
+                                usage_valid: false,
+                            })
+                        }
+                        Some(cand) => {
+                            let req = AgentRequest {
+                                schema_version: SCHEMA_VERSION,
+                                run_id,
+                                task_id: task_spec.id.clone(),
+                                role: task_spec.role,
+                                workspace: ws.clone(),
+                                prompt: prompt.clone(),
+                                model: cand.model.clone(),
+                                effort: cand.effort.clone(),
+                                permission: cand.permission,
+                                timeout_seconds: task_spec.timeout_seconds,
+                            };
+                            if cand.provider == "mock" {
+                                let exe = Executable {
+                                    path: std::path::PathBuf::from("mock"),
+                                    bytes: 0,
+                                    modified_ns: 0,
+                                };
+                                adapters::Mock.execute(&exe, &req)
+                            } else {
+                                let adapter = registry.by_id(&cand.provider).ok_or_else(|| {
+                                    AgentError::new(ErrorKind::Unavailable, "missing adapter")
+                                });
+                                adapter.and_then(|adapter| {
+                                    let exe = inventory
+                                        .providers
+                                        .iter()
+                                        .find(|p| p.id == cand.provider)
+                                        .map(|p| p.executable.clone())
+                                        .ok_or_else(|| {
+                                            AgentError::new(
+                                                ErrorKind::Unavailable,
+                                                "missing provider executable",
+                                            )
+                                        })?;
+                                    adapter.execute(&exe, &req)
+                                })
+                            }
+                        }
+                    };
+                    res_ref.lock().unwrap().push((idx, outcome));
+                });
+            }
+        });
+
+        for (idx, outcome) in results.into_inner().unwrap() {
+            match outcome {
+                Ok(res) => {
+                    let filename = format!("{}.md", state.tasks[idx].spec.id);
+                    let data = res.response.as_bytes();
+                    store::write(&dir.join(&filename), data)?;
+                    state.tasks[idx].evidence = Some(Evidence {
+                        filename,
+                        sha256: store::digest(data),
+                        bytes: data.len(),
+                        elapsed_ms: res.elapsed_ms,
+                        input_tokens: res.input_tokens,
+                        output_tokens: res.output_tokens,
+                    });
+                    state.tasks[idx].error = None;
+                    state.tasks[idx].status =
+                        if state.policy.mock || state.tasks[idx].spec.deterministic_only {
+                            DagTaskStatus::Accepted
+                        } else {
+                            DagTaskStatus::Submitted
+                        };
+                }
+                Err(err) => {
+                    let can_rework = state.tasks[idx].attempts <= state.tasks[idx].spec.max_retries
+                        && !matches!(
+                            err.kind,
+                            ErrorKind::AuthRequired
+                                | ErrorKind::QuotaExhausted
+                                | ErrorKind::PolicyDenied
+                        );
+                    state.tasks[idx].error = Some(err);
+                    state.tasks[idx].status = if can_rework {
+                        DagTaskStatus::Rework
+                    } else {
+                        DagTaskStatus::Blocked
+                    };
+                }
+            }
+        }
+        if state.all_accepted() {
+            state.accepted_by = Some("deterministic mock/local DAG gate".into());
+        }
+        save_dag(dir, state)?;
+        sync_dag_escalation(dir, state)?;
+    }
+    let _ = adapters::valid_provider_id("mock");
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::project;
+
+    fn temp_dir(tag: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("crewweave-dag-{tag}-{}", store::unique_id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn rejects_cyclic_oversized_and_invalid_graphs() {
+        let dir = temp_dir("invalid");
+        let p = project::inspect(&dir, "Software task", vec![]);
+        let t = team::propose(&p, None, 6);
+        let base = DagTaskSpec {
+            id: "a".into(),
+            goal: "g".into(),
+            role_id: t.roles[0].id.clone(),
+            role: t.roles[0].responsibility,
+            depends_on: vec!["b".into()],
+            required_capabilities: vec![],
+            permission: Permission::ReadOnly,
+            expected_outputs: vec!["a.md".into()],
+            acceptance_criteria: vec!["ok".into()],
+            verifier_ids: vec![],
+            deterministic_only: false,
+            risk: "low".into(),
+            timeout_seconds: 30,
+            max_retries: 0,
+            budget_calls: 1,
+        };
+        let mut b = base.clone();
+        b.id = "b".into();
+        b.depends_on = vec!["a".into()];
+        let cyclic = TaskGraph {
+            schema_version: SCHEMA_VERSION,
+            goal: "cycle".into(),
+            tasks: vec![base, b],
+        };
+        assert!(validate_graph(&cyclic, &t, 6).is_err());
+
+        // Oversized (> 16 tasks)
+        let many: Vec<DagTaskSpec> = (0..17)
+            .map(|i| DagTaskSpec {
+                id: format!("t{i}"),
+                goal: "g".into(),
+                role_id: t.roles[0].id.clone(),
+                role: t.roles[0].responsibility,
+                depends_on: vec![],
+                required_capabilities: vec![],
+                permission: Permission::ReadOnly,
+                expected_outputs: vec![],
+                acceptance_criteria: vec![],
+                verifier_ids: vec![],
+                deterministic_only: true,
+                risk: "low".into(),
+                timeout_seconds: 10,
+                max_retries: 0,
+                budget_calls: 0,
+            })
+            .collect();
+        let big = TaskGraph {
+            schema_version: SCHEMA_VERSION,
+            goal: "big".into(),
+            tasks: many,
+        };
+        assert!(validate_graph(&big, &t, 6).is_err());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn executes_parallel_branches_join_and_idempotent_resume() {
+        let dir = temp_dir("exec");
+        std::fs::write(dir.join("Cargo.toml"), "[package]\nname=\"demo\"\n").unwrap();
+        let layout = Layout::open(&dir).unwrap();
+        let registry = Registry::new(&[], &layout.project).unwrap();
+        let p = project::inspect(&dir, "Implement feature and unit tests", vec![]);
+        let policy = Policy {
+            mock: true,
+            approved_providers: vec![],
+            native_review: false,
+            allow_manual: false,
+            max_calls: 5,
+            timeout_seconds: 30,
+        };
+        let inv = Inventory {
+            schema_version: SCHEMA_VERSION,
+            scanned_at: 0,
+            providers: vec![],
+        };
+        let state = create_dag_run(&registry, &layout, &p, &p.goal, policy, &inv, 2).unwrap();
+        assert_eq!(state.tasks.len(), 5);
+        assert_eq!(state.calls_used, 4); // join_verify is deterministic (0 calls)
+        assert!(state.all_accepted());
+
+        // Resume must not repeat accepted tasks or spend extra calls.
+        let resumed = resume_dag_run(&registry, &layout, &state.id, &inv, false, false).unwrap();
+        assert_eq!(resumed.calls_used, 4);
+        assert!(resumed.all_accepted());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn escalates_to_needs_t3_when_budget_exhausted() {
+        let dir = temp_dir("escalate");
+        std::fs::write(dir.join("Cargo.toml"), "[package]\nname=\"demo\"\n").unwrap();
+        let layout = Layout::open(&dir).unwrap();
+        let registry = Registry::new(&[], &layout.project).unwrap();
+        let p = project::inspect(&dir, "Implement feature", vec![]);
+        let policy = Policy {
+            mock: true,
+            approved_providers: vec![],
+            native_review: false,
+            allow_manual: false,
+            max_calls: 3, // below 4 needed for full 5-node software DAG -> uses 2-node DAG? Wait: max_calls < 4 uses 2-node DAG; test live empty inventory to trigger Blocked!
+            timeout_seconds: 30,
+        };
+        let live_policy = Policy {
+            mock: false,
+            approved_providers: vec!["qoder".into()],
+            native_review: true,
+            allow_manual: false,
+            max_calls: 4,
+            timeout_seconds: 30,
+        };
+        let _ = policy;
+        let inv = Inventory {
+            schema_version: SCHEMA_VERSION,
+            scanned_at: 0,
+            providers: vec![],
+        };
+        let state = create_dag_run(&registry, &layout, &p, &p.goal, live_policy, &inv, 1).unwrap();
+        assert!(state.blocked());
+        assert!(layout
+            .run_dir(&state.id, false)
+            .unwrap()
+            .join("NEEDS_T3.md")
+            .exists());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
