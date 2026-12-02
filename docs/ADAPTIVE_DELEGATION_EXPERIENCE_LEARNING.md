@@ -12,6 +12,8 @@ ADEL is the refined design of the earlier Model Experience Learning (MEL) propos
 
 **Companion design:** [Model Benchmark & Calibration (MBC)](MODEL_BENCHMARK_CALIBRATION.md) specifies optional initial calibration, capability evidence and provisional playbook seeding before final team approval, plus owner-authorized incremental recalibration. Use the shared profile/evidence contracts below; benchmark observations do not automatically become active rules.
 
+**Companion design:** [Adaptive Reasoning Effort & Hierarchical Escalation (ARE)](ADAPTIVE_REASONING_EFFORT.md) extends profile-aware delegation with bounded effort selection, runtime-mediated self-escalation and evidence-bound handoff. Record requested/effective effort, attempt sequence, verified outcomes and attribution; learn compact effort guidance within the existing playbook budget. Advice cannot expand the approved Reasoning Envelope. Do not count a later successful attempt as first-pass acceptance.
+
 ## 1. Executive summary (Tiếng Việt)
 
 CrewWeave không chỉ cần biết **giao việc cho model nào**, mà còn cần biết **giao việc như thế nào để model đó đạt chất lượng cao nhất**.

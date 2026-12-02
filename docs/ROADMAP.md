@@ -23,3 +23,7 @@ MVP gate: end-to-end project recommendation and mock execution with no provider 
 ## Proposed product extension — model benchmark and calibration
 
 [Model Benchmark & Calibration (MBC)](MODEL_BENCHMARK_CALIBRATION.md) addresses cold start through optional setup calibration, explicit owner selection/approval and bounded campaigns, task-class evidence, and provisional ADEL experience. It is a proposed extension (P1-10 / IT-41–IT-54), not an implemented feature or a change to the current release gate. Reuse compatible evidence, keep Skip available with zero inference, and validate the benchmark investment against downstream quality and cost. Verify core safety and outcome boundaries before enabling live calibration.
+
+## Proposed product extension — adaptive reasoning effort and hierarchical escalation
+
+[Adaptive Reasoning Effort & Hierarchical Escalation (ARE)](ADAPTIVE_REASONING_EFFORT.md) proposes hybrid control: parent-approved reasoning envelopes, runtime-mediated worker effort escalation and concise evidence-bound handoff. It is a proposed extension (P1-11 / IT-55–IT-66), not an implemented feature or a change to the current release gate. Reuse MBC effort calibration and ADEL experience; enforce provider-supported effort settings, shared campaign budgets, early stopping and required quality gates. Verify core safety before enabling live adaptive execution.
