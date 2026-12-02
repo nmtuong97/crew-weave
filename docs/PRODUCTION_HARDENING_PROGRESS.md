@@ -14,7 +14,7 @@ Master GOAL: [WINDOWS_PRODUCT_COMPLETION_GOAL.md](WINDOWS_PRODUCT_COMPLETION_GOA
 | 04 | Real Artifact Pipeline & Quality Gates | P1 | DONE | `05e83b5` | Typed verifiers, staging build/test, structured review verdicts |
 | 05 | Durable Runtime & Windows Process Safety | P1 | DONE | `7e5f859` | State validation, ledger, queue locking, Win32 Job Objects |
 | 06 | Performance Learning & Qoder Hardening | P1/P2 | DONE | `6d6106b` | Journal integration, real eval suite, Qoder parser hardening |
-| 07 | Productization, Docs & Final QA | P2/P3 | DONE | pending-commit | Packaging, CI, IT-01..IT-25, independent review, push |
+| 07 | Productization, Docs & Final QA | P2/P3 | DONE | `a5ad567`, `d23e18c` | Packaging, CI (`46832907227`), IT-01..IT-25, independent review, live Qoder validation (`18ed5fc337121320-ac-4`) |
 
 ## Review Findings Tracker
 

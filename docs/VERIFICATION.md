@@ -121,6 +121,20 @@ Completed Phases 00–06 implementation on Windows x64 (`x86_64-pc-windows-msvc`
   - `Cargo.toml` and `README.md` SHA-256 remained unchanged; `accept --yes` recorded `explicit local human acceptance`; `resume` kept `calls_used=4`.
   - Fixed UTF-8 BOM handling in `store::read_json` for PowerShell-generated bundles, then verified `stage` (`exists_before_promote=False`) -> `promote --yes` (`exists_after_promote=True`) -> `rollback --yes` (`exists_after_rollback=False`) (`exit=0`).
 
+### Windows hardened runtime live Qoder validation (2026-12-02, owner-authorized)
+
+- **Authorization:** Owner explicitly authorized full bounded live Qoder validation on `2026-12-02` (`--live qoder --native-review --campaign live-hardening --max-calls 3 --timeout 120`) on a disposable Rust crate (`src/lib.rs` SHA-256 `4412ea7c8a82380766301fdf980e08e3a1971f6d41c504671702a6f68b78505b`) using the packaged `dist/crewweave-windows-x64/crewweave.exe` (`0.1.0`).
+- **Pre-approval gate:** `scan --probe qoder` verified `qodercli.exe 1.1.103` (18 models); `budget init --campaign live-hardening --max-calls 3` initialized `0/3`; running `run --dag --live qoder` before `team approve` exited `1` with `calls_reserved=0/3` (0 Qoder calls spent).
+- **Live DAG run (`18ed5fc337121320-ac-4`):** After `team approve --yes --live qoder ...`, `run --dag --live qoder` exited `0` with `calls_used=2` (`budget status`: `2/3`), `journal.jsonl` entries = `2`:
+  - `deliverable` (`DeepSeek-Flash`): `verified`, 1861 bytes, 12964 ms, `usage_valid=false` (`qoder_reported_zero_unmeasured`).
+  - `review` (`Ultimate`): `reviewed`, 494 bytes, 15224 ms, `usage_valid=false` (`qoder_reported_zero_unmeasured`).
+  - Active `src/lib.rs` SHA-256 remained `4412ea7c8a82380766301fdf980e08e3a1971f6d41c504671702a6f68b78505b` before promotion.
+- **Accept, idempotent resume, stage, test, promote & rollback:**
+  - `accept 18ed5fc337121320-ac-4 --yes` recorded `explicit local human acceptance` (`accepted,accepted`); `resume` kept `calls_used=2` (`2/3`).
+  - `stage 18ed5fc337121320-ac-4 --bundle bundle.json` produced `bundle_sha256=9eb94b8c023cd9db49b962b20e916488821b18ed1101db3e8f3d92fb72c97ee8`; `cargo test` inside `staged_project` passed (`1 passed`).
+  - `promote 18ed5fc337121320-ac-4 --digest 9eb94b8c023cd9db49b962b20e916488821b18ed1101db3e8f3d92fb72c97ee8 --yes` applied `1` file and `cargo test` passed (`1 passed`).
+  - `rollback 18ed5fc337121320-ac-4 --yes` restored `src/lib.rs` to exact original SHA-256 `4412ea7c8a82380766301fdf980e08e3a1971f6d41c504671702a6f68b78505b`.
+
 ## Completion criteria
 
 A green CI matrix, committed lockfile, at least one verified real adapter per claimed platform, redacted smoke evidence and reviewed known limitations. Do not call the full product complete until adaptive planning, isolated file-edit execution, measured routing, external plugin compatibility and stronger process-tree containment are designed and independently tested.
