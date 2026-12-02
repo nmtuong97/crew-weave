@@ -102,6 +102,17 @@ Validated on Windows (`x86_64-pc-windows-msvc`, `rustc 1.100.0`, `cargo 1.100.0`
 | `copilot`, `cursor`, `opencode`, etc. | Discovery-only (`adapter_required`) | Never executed without explicit external adapter |
 | `mock` / `external` v1 | Verified offline & integration fixture | Deterministic, no live subscription required |
 
+### Windows product completion offline & packaging verification (2026-12-02)
+
+Completed Phases 00–06 implementation on Windows x64 (`x86_64-pc-windows-msvc`, `rustc 1.100.0`, `cargo 1.100.0`):
+
+- **Offline QA:** `cargo fmt --all -- --check` PASS; `cargo test --locked --all-targets` PASS (**42 passed**: 38 lib, 2 bin, 2 integration; 1 ignored subprocess timeout fixture); `cargo clippy --locked --all-targets -- -D warnings` PASS; `cargo build --locked` PASS.
+- **Release packaging (`scripts/package-windows.ps1`):** Built `cargo build --release --locked` and packaged `dist/crewweave-windows-x64.zip` (unsigned):
+  - `crewweave.exe` SHA-256: `43009c8c1d429b231b918693c9132daa79bb75a1b52f596f0bd3b20f560477b9`
+  - `crewweave-windows-x64.zip` SHA-256: `1ce9904363a9dd3ae5032f304e51990c217a8559870d1fda76ec44a7dd55032a`
+- **Clean-directory non-ASCII/spaces smoke:** Extracted ZIP to `<TEMP>\CrewWeave Thử Nghiệm ...` and verified `--version`, `--help`, `init`, `scan`, `team show`, `team approve --yes`, `run --mock --dag`, `resume --mock`, `metrics`, `eval --mock`, `budget init`, `queue add`, and `queue run` (`CLEAN_DIR_SMOKE_PASS`).
+- **Pending live gate:** Materially new DAG + artifact staging/promotion workflow has not yet been run against live Qoder v1.1.103 (pending explicit owner budget authorization).
+
 ## Completion criteria
 
 A green CI matrix, committed lockfile, at least one verified real adapter per claimed platform, redacted smoke evidence and reviewed known limitations. Do not call the full product complete until adaptive planning, isolated file-edit execution, measured routing, external plugin compatibility and stronger process-tree containment are designed and independently tested.

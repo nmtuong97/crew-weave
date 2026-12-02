@@ -13,8 +13,16 @@ Notable changes will be recorded here. Releases will follow Semantic Versioning 
 - Deterministic mock workflow, live draft workflow, bounded calls, checkpoint/resume, SHA-256 evidence checks and explicit human acceptance.
 - Adapter fixture tests and mock integration tests, CI configuration and local verification guide.
 - Portable builder and runner skill guidance.
+- Intelligent Team Builder (`src/team.rs`) with versioned proposals, manifest inspection, and digest-bound approval (`crewweave team show|validate|approve|refresh`).
+- Adaptive Task DAG & bounded parallel scheduler (`src/dag.rs`) with cycle/depth/fan-out validation, deterministic join verification, bounded rework, `NEEDS_T3.md` escalation, and `run --dag`/`inspect`/`cancel`.
+- Isolated per-run staging, strict Windows path safety, SHA-256 artifact manifests, allowlisted verifiers, conflict-checked promotion, and rollback (`src/workspace.rs`, `stage`/`promote`/`rollback`).
+- Local performance journal (`src/journal.rs`), evidence-weighted routing (`rank_with_journal`), and deterministic eval fixtures (`metrics`, `eval --mock`).
+- Shared durable campaign budget ledger (`src/budget.rs`), append-only `events.jsonl` + foreground queue (`src/ledger.rs`), and Win32 Job Object process-tree containment (`src/process.rs`).
+- Windows x64 portable release packaging (`scripts/package-windows.ps1`) and reproducible examples (`examples/software/`, `examples/content/`, `examples/research/`).
 
 ### Known limitations
 
-- Technical MVP candidate; build and target-device smoke evidence pending.
-- No dynamic task DAG, automatic code application, external plugin protocol, actual credit/price integration or production 24/7 guarantee.
+- Windows x64 is the supported release candidate target; macOS/Linux CI jobs remain compatibility checks only.
+- Live Qoder v1.1.103 smoke was verified on the sequential 3-step report workflow (`18a698d`); live Qoder smoke on the new DAG + staging/promotion workflow awaits explicit owner budget authorization.
+- Optional providers (`codex`, discovery-only CLIs) remain unverified on Windows; Antigravity is human-handoff-only.
+- Unsigned Windows x64 portable binary/ZIP (SHA-256 checksums provided; no Authenticode signature).

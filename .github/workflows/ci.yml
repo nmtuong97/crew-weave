@@ -53,6 +53,9 @@ jobs:
         id: format
         if: success() || failure() && steps.rust_toolchain.outcome == 'success'
         run: cargo +stable fmt --all -- --check
+      - name: Build Windows release binary
+        if: matrix.os == 'windows-latest'
+        run: cargo +stable build --release --locked
       - name: Capture formatting candidate for review
         if: always() && matrix.os == 'ubuntu-latest' && steps.format.outcome == 'failure'
         shell: bash

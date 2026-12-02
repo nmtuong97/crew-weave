@@ -1,14 +1,18 @@
 ---
 name: crewweave-builder
-description: Use CrewWeave to inspect a local project and discover installed coding-agent CLIs, then propose a provider-neutral team and model routing without implicitly authorizing live agents.
+description: Use CrewWeave to inspect a local project, discover installed coding-agent CLIs, propose a versioned provider-neutral team, and record digest-bound approval without implicitly authorizing live agents.
 ---
 
 # CrewWeave builder
 
-Run from the intended trusted project root. Confirm CrewWeave is installed or use cargo run -- in its checkout with --project PATH. Read the project brief and policies first.
+Run from a trusted project root (or pass `--project PATH`). Read [AGENTS.md](../../AGENTS.md) and [SECURITY.md](../../SECURITY.md) first.
 
-1. Run crewweave init --goal with the user's goal. Review detected executable paths and project signals.
-2. Distinguish detected, adapter_required, verified and blocked. Do not execute unknown CLI candidates or install adapters automatically.
-3. With explicit approval of the provider names and paths, use crewweave scan --probe PROVIDERS to retrieve official model metadata. Never extract credentials.
-4. Run crewweave recommend. Explain the recommended primary and fallback models, uncertain quota, native permission limits, heuristic scores and any missing capabilities. Prefer deterministic tools for trivial work.
-5. Keep device metadata local. Obtain explicit approval before a live run; do not treat a recommendation as permission.
+1. Run `crewweave init --goal "..."` to inspect project manifests/signals without executing any external CLI.
+2. Run `crewweave scan` (no probes) and review `detected`, `adapter_required`, `verified`, and `blocked` states. Never auto-execute unknown CLIs or Windows `.cmd`/`.ps1` shims.
+3. With explicit approval, run `crewweave scan --probe qoder` (or `--path qoder=/absolute/path/to/qodercli.exe`) to retrieve official model metadata. Never extract credentials.
+4. Run `crewweave team show` / `crewweave team refresh --goal "..."` and `crewweave recommend` to review roles, primary/fallback models, heuristic vs measured scores, and unknown quota/cost fields.
+5. Approve the proposal explicitly with `crewweave team approve --yes` (any material change to goal, roles, or budget invalidates prior approval).
+
+## Portable install / uninstall (Windows x64)
+- **Install:** Extract `crewweave-windows-x64.zip` into a local folder (e.g., `%LOCALAPPDATA%\CrewWeave\`) and invoke `crewweave.exe` directly or add that folder to your user `PATH`.
+- **Uninstall:** Delete the extracted folder and remove it from your user `PATH`; remove `.crewweave\local\` in projects if desired.
