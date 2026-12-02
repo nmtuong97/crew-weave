@@ -4,7 +4,7 @@ Status: source implemented; evidence pending. Do not label any test as passed be
 
 ## CI evidence (first attempt)
 
-[Run 46805945557](https://github.com/nmtuong97/crew-weave/actions/runs/46805945557) failed on all three operating systems before compilation: checkout attempted a missing synthetic PR merge ref ("couldn't find remote ref"). Subsequent lint and formatting failures were caused by the absent checkout, not observed Rust compilation errors. The workflow now checks out the PR head branch and verifies its exact event SHA before running tests. Do not treat this as a passing test.
+[Run 46805945557](https://github.com/nmtuong97/crew-weave/actions/runs/46805945557) failed on all three operating systems before compilation: checkout attempted a missing synthetic PR merge ref ("couldn't find remote ref"). Subsequent lint and formatting failures were caused by the absent checkout, not observed Rust compilation errors. The second attempt ([run 46806128876](https://github.com/nmtuong97/crew-weave/actions/runs/46806128876)) also failed at checkout: the server uses SHA-256, but actions/checkout initialized a SHA-1 repository. The workflow now initializes Git with the event SHA's object format, fetches the public source ref, and verifies its exact event SHA before compiling. Neither attempt reached the Rust tests.
 
 ## Build gate (macOS, Windows, Linux)
 
