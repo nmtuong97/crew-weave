@@ -17,7 +17,7 @@ Build a local-first, provider-agnostic AI team runtime. Given a project and a go
 
 ## Scope
 
-Software, content production, research and data-processing projects. Initial target environments: macOS and Windows; Linux is a useful CI target. Start with a small set of verified adapters and expand by contribution.
+Software, content production, research and data-processing projects. Supported deployment target for the first complete release: Windows x64 only. Qoder native is the verified live baseline; other providers are optional adapters. macOS/Linux live validation and installers are out of scope; existing portable code and compatibility CI should be retained where practical. See [Windows product completion goal](WINDOWS_PRODUCT_COMPLETION_GOAL.md).
 
 ## Non-goals
 
