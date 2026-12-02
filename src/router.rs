@@ -84,13 +84,23 @@ pub fn rank(
             if now.saturating_sub(usage.observed_at) > 300 {
                 return None;
             }
-            usage.windows.iter()
+            usage
+                .windows
+                .iter()
                 .filter(|window| window.resets_at.is_none_or(|reset| reset > now))
                 .map(|window| window.used_percent)
                 .filter(|percent| percent.is_finite())
                 .reduce(f64::max)
         });
-        let quota_penalty = pressure.map_or(0, |used| if used >= 100.0 { 30 } else if used >= 90.0 { 15 } else { 0 });
+        let quota_penalty = pressure.map_or(0, |used| {
+            if used >= 100.0 {
+                30
+            } else if used >= 90.0 {
+                15
+            } else {
+                0
+            }
+        });
         for model in &provider.models {
             if model.quota_remaining == Some(0)
                 || (!model.input_modalities.is_empty()
@@ -118,9 +128,14 @@ pub fn rank(
             let economy_bonus = if matches!(role, Role::Assistant | Role::Specialist)
                 && model.credit_multiplier.as_deref() == Some("0")
                 && model.credit_multiplier_source.is_some()
-            { 8 } else { 0 };
+            {
+                8
+            } else {
+                0
+            };
             let score = tier_score(role, model.tier) + economy_bonus
-                - independence_penalty - quota_penalty
+                - independence_penalty
+                - quota_penalty
                 - if provider.manual_by_default { 5 } else { 0 };
             ranked.push(Candidate {
                 provider: provider.id.clone(), model: model.id.clone(), effort,
@@ -249,14 +264,30 @@ mod tests {
             source: "fixture".into(),
             observed_at: discovery::now().saturating_sub(600),
             windows: vec![UsageWindow {
-                bucket: "test".into(), window: "primary".into(), used_percent: 100.0,
-                duration_minutes: None, resets_at: None,
+                bucket: "test".into(),
+                window: "primary".into(),
+                used_percent: 100.0,
+                duration_minutes: None,
+                resets_at: None,
             }],
         });
         let mut b = provider("b", Tier::Expert, false, DiscoveryStatus::Verified);
         b.models[0].input_modalities = vec!["image".into()];
-        let inventory = Inventory { schema_version: SCHEMA_VERSION, scanned_at: discovery::now(), providers: vec![a, b] };
-        let ranked = rank(&inventory, Role::Manager, &[], &[], Permission::ReadOnly, false, false, None);
+        let inventory = Inventory {
+            schema_version: SCHEMA_VERSION,
+            scanned_at: discovery::now(),
+            providers: vec![a, b],
+        };
+        let ranked = rank(
+            &inventory,
+            Role::Manager,
+            &[],
+            &[],
+            Permission::ReadOnly,
+            false,
+            false,
+            None,
+        );
         assert_eq!(ranked.len(), 1);
         assert_eq!(ranked[0].score, 90);
     }

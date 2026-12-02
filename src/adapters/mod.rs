@@ -245,8 +245,8 @@ impl AgentAdapter for Mock {
             source: "mock".to_owned(),
             quota_remaining: None,
             credit_multiplier: None,
-        credit_multiplier_source: None,
-        input_modalities: vec![],
+            credit_multiplier_source: None,
+            input_modalities: vec![],
         }])
     }
 

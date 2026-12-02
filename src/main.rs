@@ -170,7 +170,8 @@ fn scan(
             for provider in &mut inventory.providers {
                 if provider.status == DiscoveryStatus::Detected {
                     if let Some(old) = previous.providers.iter().find(|old| {
-                        old.id == provider.id && old.executable == provider.executable
+                        old.id == provider.id
+                            && old.executable == provider.executable
                             && old.status == DiscoveryStatus::Verified
                     }) {
                         *provider = old.clone();
@@ -213,19 +214,36 @@ fn live_inventory(
         // Detect without execution and compare with a previously verified path.
         // A replaced binary or a PATH change requires a new explicit scan/probe.
         let previous = existing_inventory(layout, project)?;
-        let detected = discovery::scan(&layout.project, &[], &options.custom, &project.disabled_providers);
-        let eligible: Vec<String> = policy.approved_providers.iter().filter(|id| {
-            detected.providers.iter().any(|candidate| candidate.id == **id
-                && previous.providers.iter().any(|old| old.id == candidate.id
-                    && old.status == DiscoveryStatus::Verified
-                    && old.executable == candidate.executable))
-        }).cloned().collect();
+        let detected = discovery::scan(
+            &layout.project,
+            &[],
+            &options.custom,
+            &project.disabled_providers,
+        );
+        let eligible: Vec<String> = policy
+            .approved_providers
+            .iter()
+            .filter(|id| {
+                detected.providers.iter().any(|candidate| {
+                    candidate.id == **id
+                        && previous.providers.iter().any(|old| {
+                            old.id == candidate.id
+                                && old.status == DiscoveryStatus::Verified
+                                && old.executable == candidate.executable
+                        })
+                })
+            })
+            .cloned()
+            .collect();
         let mut inventory = scan(layout, project, &eligible, options)?;
         for provider in &mut inventory.providers {
-            if policy.approved_providers.contains(&provider.id) && !eligible.contains(&provider.id) {
+            if policy.approved_providers.contains(&provider.id) && !eligible.contains(&provider.id)
+            {
                 provider.status = DiscoveryStatus::Blocked;
-                provider.error = Some(AgentError::new(ErrorKind::PolicyDenied,
-                    "provider path not previously verified; inspect and run scan --probe PROVIDER"));
+                provider.error = Some(AgentError::new(
+                    ErrorKind::PolicyDenied,
+                    "provider path not previously verified; inspect and run scan --probe PROVIDER",
+                ));
             }
         }
         store::write_json(&layout.inventory(), &inventory)?;

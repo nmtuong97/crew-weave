@@ -202,11 +202,22 @@ mod tests {
     fn timeout_stops_supervised_child() {
         let exe = std::env::current_exe().unwrap();
         let cwd = std::env::temp_dir();
-        let args = ["--ignored", "--exact", "process::tests::fixture_sleeps", "--nocapture"]
-            .map(str::to_owned);
+        let args = [
+            "--ignored",
+            "--exact",
+            "process::tests::fixture_sleeps",
+            "--nocapture",
+        ]
+        .map(str::to_owned);
         let start = Instant::now();
         let result = run(&exe, &cwd, &args, None, Duration::from_millis(100));
-        assert!(matches!(result, Err(AgentError { kind: ErrorKind::Timeout, .. })));
+        assert!(matches!(
+            result,
+            Err(AgentError {
+                kind: ErrorKind::Timeout,
+                ..
+            })
+        ));
         assert!(start.elapsed() < Duration::from_secs(4));
     }
 

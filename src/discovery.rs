@@ -210,12 +210,16 @@ pub fn scan(
                         let _ = fs::remove_dir_all(&self.0);
                     }
                 }
-                let probe_dir = ProbeDirectory(std::env::temp_dir().join(format!(
-                    "crewweave-probe-{}", crate::store::unique_id()
-                )));
-                fs::create_dir(&probe_dir.0).map_err(|_| AgentError::new(
-                    ErrorKind::PolicyDenied, "cannot create isolated probe directory"
-                ))?;
+                let probe_dir = ProbeDirectory(
+                    std::env::temp_dir()
+                        .join(format!("crewweave-probe-{}", crate::store::unique_id())),
+                );
+                fs::create_dir(&probe_dir.0).map_err(|_| {
+                    AgentError::new(
+                        ErrorKind::PolicyDenied,
+                        "cannot create isolated probe directory",
+                    )
+                })?;
                 let cwd = &probe_dir.0;
                 let version = process::run(
                     &provider.executable.path,
@@ -274,7 +278,7 @@ pub fn scan(
                 manual_by_default: true,
                 error: None,
                 verified_at: None,
-            usage: None,
+                usage: None,
             });
         }
     }

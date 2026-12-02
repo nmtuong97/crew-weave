@@ -31,7 +31,10 @@ fn rpc_send(writer: &mut impl Write, request: &Value) -> AgentOutcome<()> {
 
 fn parse_usage(value: &Value, observed_at: u64) -> Option<UsageSnapshot> {
     let limits = value.get("rateLimits")?;
-    let bucket = limits.get("limitId").and_then(Value::as_str).unwrap_or("default");
+    let bucket = limits
+        .get("limitId")
+        .and_then(Value::as_str)
+        .unwrap_or("default");
     if !valid_model_id(bucket) {
         return None;
     }
@@ -114,10 +117,13 @@ fn list_via_app_server(exe: &Executable, cwd: &Path) -> AgentOutcome<ModelMetada
                 let models = nonempty_models(models)?;
                 // Metadata only; do not read account identities, reset-credit IDs,
                 // credentials, or call any mutation/reset API.
-                let usage = rpc_send(&mut writer, &json!({"method":"account/rateLimits/read","id":22}))
-                    .and_then(|_| rpc_read(&rx, 22, Instant::now() + Duration::from_secs(5)))
-                    .ok()
-                    .and_then(|value| parse_usage(&value, crate::discovery::now()));
+                let usage = rpc_send(
+                    &mut writer,
+                    &json!({"method":"account/rateLimits/read","id":22}),
+                )
+                .and_then(|_| rpc_read(&rx, 22, Instant::now() + Duration::from_secs(5)))
+                .ok()
+                .and_then(|value| parse_usage(&value, crate::discovery::now()));
                 return Ok(ModelMetadata { models, usage });
             }
         }
