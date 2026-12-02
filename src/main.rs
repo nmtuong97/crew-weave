@@ -67,7 +67,9 @@ fn parse(args: &[String]) -> AppResult<Options> {
             "--live" => options.live = Some(next(&mut iter)?),
             "--adapter" => {
                 let value = next(&mut iter)?;
-                let (id, path) = value.split_once('=').ok_or_else(|| store::invalid("expected --adapter id=/absolute/path"))?;
+                let (id, path) = value
+                    .split_once('=')
+                    .ok_or_else(|| store::invalid("expected --adapter id=/absolute/path"))?;
                 options.external.push((id.to_owned(), PathBuf::from(path)));
             }
             "--path" => {
@@ -109,7 +111,8 @@ fn ids(registry: &Registry, value: Option<&str>, allow_all: bool) -> AppResult<V
         return Ok(vec![]);
     };
     let mut ids: Vec<String> = if value == "all" && allow_all {
-        registry.entries()
+        registry
+            .entries()
             .iter()
             .map(|adapter| adapter.id().to_owned())
             .collect()
@@ -141,13 +144,23 @@ fn project_config(layout: &store::Layout) -> AppResult<project::Project> {
     }
 }
 
-fn existing_inventory(registry: &Registry, layout: &store::Layout, project: &project::Project) -> AppResult<Inventory> {
+fn existing_inventory(
+    registry: &Registry,
+    layout: &store::Layout,
+    project: &project::Project,
+) -> AppResult<Inventory> {
     if layout.inventory().exists() {
         let mut inventory: Inventory = store::read_json(&layout.inventory())?;
         if inventory.schema_version != SCHEMA_VERSION {
             return Err(store::invalid("unsupported inventory schema; run scan").into());
         }
-        inventory.providers.retain(|p| p.status == DiscoveryStatus::AdapterRequired || registry.by_id(&p.id).is_some_and(|a| a.explicit_executable().is_none_or(|exe| *exe == p.executable)));
+        inventory.providers.retain(|p| {
+            p.status == DiscoveryStatus::AdapterRequired
+                || registry.by_id(&p.id).is_some_and(|a| {
+                    a.explicit_executable()
+                        .is_none_or(|exe| *exe == p.executable)
+                })
+        });
         Ok(inventory)
     } else {
         Ok(discovery::scan(
@@ -286,7 +299,10 @@ fn execute(args: &[String]) -> AppResult<bool> {
     let layout = store::Layout::open(&root)?;
     let registry = Registry::new(&options.external, &layout.project)?;
     for (id, _) in &options.custom {
-        if !registry.by_id(id).is_some_and(|a| a.explicit_executable().is_none()) {
+        if !registry
+            .by_id(id)
+            .is_some_and(|a| a.explicit_executable().is_none())
+        {
             return Err(store::invalid("--path is only for registered built-in adapters").into());
         }
     }

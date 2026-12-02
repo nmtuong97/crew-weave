@@ -10,6 +10,8 @@ Status: source implemented; evidence pending. Do not label any test as passed be
 
 [Run 46806790645](https://github.com/nmtuong97/crew-weave/actions/runs/46806790645) passed the full Windows, macOS and Linux matrix for the pre-external-adapter baseline. The newer plugin and escalation changes require their own green matrix.
 
+The Ubuntu job of [run 46807086344](https://github.com/nmtuong97/crew-weave/actions/runs/46807086344) passed 22 tests (18 library, 2 CLI unit, 2 integration; one intentionally ignored subprocess helper) and Clippy, including the native external adapter fixture. The formatting step produced the rustfmt candidate applied in the subsequent commit. Recheck the full matrix at the latest source revision.
+
 ## Build gate (macOS, Windows, Linux)
 
 ~~~sh

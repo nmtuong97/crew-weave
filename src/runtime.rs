@@ -159,8 +159,15 @@ fn save(dir: &Path, state: &mut RunState) -> io::Result<()> {
 
 fn sync_escalation(dir: &Path, state: &RunState) -> io::Result<()> {
     let report = dir.join("NEEDS_T3.md");
-    if let Some(task) = state.tasks.iter().find(|task| task.status == TaskStatus::Blocked) {
-        let kind = task.error.as_ref().map_or(ErrorKind::Failed, |error| error.kind);
+    if let Some(task) = state
+        .tasks
+        .iter()
+        .find(|task| task.status == TaskStatus::Blocked)
+    {
+        let kind = task
+            .error
+            .as_ref()
+            .map_or(ErrorKind::Failed, |error| error.kind);
         let text = format!(
             "# Human / architect escalation\n\nRun: {}\nTask: {}\nRole: {}\nError: {:?}\nAttempts: {}\nCalls used: {}/{}\n\nNo architect agent was invoked automatically. Inspect the local run state and verified artifact evidence; resolve authorization, availability, provider limits or quality issues before approving a bounded retry. Do not bypass provider policy.\n",
             state.id, task.id, task.role.name(), kind, task.attempts, state.calls_used, state.policy.max_calls
@@ -369,7 +376,8 @@ fn invoke(
             "provider was not approved",
         ));
     }
-    let adapter = registry.by_id(&candidate.provider)
+    let adapter = registry
+        .by_id(&candidate.provider)
         .ok_or_else(|| AgentError::new(ErrorKind::Unsupported, "adapter no longer registered"))?;
     let provider = inventory
         .providers
@@ -410,8 +418,14 @@ pub fn create(
     policy: Policy,
     inventory: &Inventory,
 ) -> io::Result<RunState> {
-    if policy.approved_providers.iter().any(|id| registry.by_id(id).is_none()) {
-        return Err(store::invalid("approved adapter must be explicitly registered"));
+    if policy
+        .approved_providers
+        .iter()
+        .any(|id| registry.by_id(id).is_none())
+    {
+        return Err(store::invalid(
+            "approved adapter must be explicitly registered",
+        ));
     }
     let mut state = RunState::new(project, goal, policy)?;
     let dir = layout.run_dir(&state.id, true)?;
@@ -443,8 +457,14 @@ pub fn resume(
     let dir = layout.run_dir(id, false)?;
     let _lock = RunLock::acquire(&dir, recover_lock)?;
     let mut state = load(layout, id)?;
-    if confirmed_policy.approved_providers.iter().any(|id| registry.by_id(id).is_none()) {
-        return Err(store::invalid("approved adapter must be explicitly registered"));
+    if confirmed_policy
+        .approved_providers
+        .iter()
+        .any(|id| registry.by_id(id).is_none())
+    {
+        return Err(store::invalid(
+            "approved adapter must be explicitly registered",
+        ));
     }
     if &state.policy != confirmed_policy {
         return Err(store::invalid("resume must explicitly confirm the original run policy, including live permissions and budget"));
@@ -519,7 +539,15 @@ fn advance(
         state.tasks[index].error = None;
         state.calls_used += 1;
         save(dir, state)?; // Charge and checkpoint before invoking an external process.
-        match invoke(registry, layout, state, index, &candidate, inventory, instruction) {
+        match invoke(
+            registry,
+            layout,
+            state,
+            index,
+            &candidate,
+            inventory,
+            instruction,
+        ) {
             Ok(result) => {
                 if result.provider != candidate.provider || result.model != candidate.model {
                     state.tasks[index].status = TaskStatus::Blocked;
@@ -662,7 +690,13 @@ mod tests {
         assert_eq!(state.calls_used, 3);
         let resumed = resume(
             &Registry::default(),
-            &layout, &project, &state.id, &inventory, &policy, false, false,
+            &layout,
+            &project,
+            &state.id,
+            &inventory,
+            &policy,
+            false,
+            false,
         )
         .unwrap();
         assert!(resumed.accepted());
@@ -672,11 +706,29 @@ mod tests {
     #[test]
     fn tampering_is_rejected() {
         let (_temp, layout, project, inventory, policy) = fixture();
-        let state = create(&Registry::default(), &layout, &project, "goal", policy.clone(), &inventory).unwrap();
+        let state = create(
+            &Registry::default(),
+            &layout,
+            &project,
+            "goal",
+            policy.clone(),
+            &inventory,
+        )
+        .unwrap();
         let dir = layout.run_dir(&state.id, false).unwrap();
         fs::write(dir.join("work.md"), "tampered").unwrap();
         assert!(accept(&layout, &state.id).is_err());
-        assert!(resume(&Registry::default(), &layout, &project, &state.id, &inventory, &policy, false, false).is_err());
+        assert!(resume(
+            &Registry::default(),
+            &layout,
+            &project,
+            &state.id,
+            &inventory,
+            &policy,
+            false,
+            false
+        )
+        .is_err());
     }
 
     #[test]
@@ -684,10 +736,23 @@ mod tests {
         let (_temp, layout, project, inventory, mut policy) = fixture();
         policy.mock = false;
         policy.approved_providers = vec!["codex".into()];
-        let state = create(&Registry::default(), &layout, &project, "goal", policy, &inventory).unwrap();
+        let state = create(
+            &Registry::default(),
+            &layout,
+            &project,
+            "goal",
+            policy,
+            &inventory,
+        )
+        .unwrap();
         assert!(state.blocked());
         assert_eq!(state.calls_used, 0);
-        let report = layout.run_dir(&state.id, false).unwrap().join("NEEDS_T3.md");
-        assert!(fs::read_to_string(report).unwrap().contains("No architect agent was invoked automatically"));
+        let report = layout
+            .run_dir(&state.id, false)
+            .unwrap()
+            .join("NEEDS_T3.md");
+        assert!(fs::read_to_string(report)
+            .unwrap()
+            .contains("No architect agent was invoked automatically"));
     }
 }

@@ -49,11 +49,16 @@ fn cli_mock_workflow_never_needs_an_installed_provider() {
 
 #[test]
 fn trusted_external_adapter_can_be_registered_and_removed_without_rebuilding_core() {
-    let root = std::env::temp_dir().join(format!("crewweave-plugin-{}", crewweave::store::unique_id()));
+    let root = std::env::temp_dir().join(format!(
+        "crewweave-plugin-{}",
+        crewweave::store::unique_id()
+    ));
     fs::create_dir(&root).unwrap();
     struct Cleanup(std::path::PathBuf);
     impl Drop for Cleanup {
-        fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); }
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
     }
     let _cleanup = Cleanup(root.clone());
     let project = root.join("project");
@@ -77,23 +82,58 @@ fn main() {
     }
 }
 "##).unwrap();
-    let compiler = Command::new("rustc").arg(&source).arg("-o").arg(&plugin).output().unwrap();
-    assert!(compiler.status.success(), "{}", String::from_utf8_lossy(&compiler.stderr));
+    let compiler = Command::new("rustc")
+        .arg(&source)
+        .arg("-o")
+        .arg(&plugin)
+        .output()
+        .unwrap();
+    assert!(
+        compiler.status.success(),
+        "{}",
+        String::from_utf8_lossy(&compiler.stderr)
+    );
     let registration = format!("fixture={}", plugin.display());
     let exe = env!("CARGO_BIN_EXE_crewweave");
     let run = |args: &[&str]| {
-        let output = Command::new(exe).current_dir(&project).args(args).output().unwrap();
-        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        let output = Command::new(exe)
+            .current_dir(&project)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
         serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap()
     };
     let inventory = run(&["scan", "--adapter", &registration, "--probe", "fixture"]);
-    assert!(inventory["providers"].as_array().unwrap().iter().any(|p| p["id"] == "fixture" && p["status"] == "verified"));
-    let state = run(&["run", "--goal", "Fixture report", "--live", "fixture", "--adapter", &registration, "--native-review", "--allow-manual"]);
+    assert!(inventory["providers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|p| p["id"] == "fixture" && p["status"] == "verified"));
+    let state = run(&[
+        "run",
+        "--goal",
+        "Fixture report",
+        "--live",
+        "fixture",
+        "--adapter",
+        &registration,
+        "--native-review",
+        "--allow-manual",
+    ]);
     assert_eq!(state["calls_used"], 3);
     assert_eq!(state["tasks"][2]["status"], "submitted");
     let id = state["id"].as_str().unwrap();
     let accepted = run(&["accept", id, "--yes"]);
     assert_eq!(accepted["tasks"][2]["status"], "accepted");
     let removed = run(&["models"]);
-    assert!(!removed["providers"].as_array().unwrap().iter().any(|p| p["id"] == "fixture"));
+    assert!(!removed["providers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|p| p["id"] == "fixture"));
 }
