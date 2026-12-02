@@ -1,5 +1,5 @@
 //! Durable sequential plan -> work -> review workflow.
-use crate::adapters;
+use crate::adapters::{self, Registry};
 use crate::contracts::*;
 use crate::discovery;
 use crate::project::Project;
@@ -29,7 +29,7 @@ impl Policy {
             || self
                 .approved_providers
                 .iter()
-                .any(|id| adapters::by_id(id).is_none())
+                .any(|id| !adapters::valid_provider_id(id))
         {
             return Err(store::invalid("invalid run policy; explicitly select supported live providers and a bounded call budget"));
         }
@@ -288,6 +288,7 @@ fn prompt(dir: &Path, state: &RunState, index: usize) -> io::Result<String> {
 }
 
 fn invoke(
+    registry: &Registry,
     layout: &Layout,
     state: &RunState,
     index: usize,
@@ -349,7 +350,7 @@ fn invoke(
             "provider was not approved",
         ));
     }
-    let adapter = adapters::by_id(&candidate.provider)
+    let adapter = registry.by_id(&candidate.provider)
         .ok_or_else(|| AgentError::new(ErrorKind::Unsupported, "adapter no longer registered"))?;
     let provider = inventory
         .providers
@@ -383,17 +384,22 @@ pub fn load(layout: &Layout, id: &str) -> io::Result<RunState> {
 }
 
 pub fn create(
+    registry: &Registry,
     layout: &Layout,
     project: &Project,
     goal: &str,
     policy: Policy,
     inventory: &Inventory,
 ) -> io::Result<RunState> {
+    if policy.approved_providers.iter().any(|id| registry.by_id(id).is_none()) {
+        return Err(store::invalid("approved adapter must be explicitly registered"));
+    }
     let mut state = RunState::new(project, goal, policy)?;
     let dir = layout.run_dir(&state.id, true)?;
     let _lock = RunLock::acquire(&dir, false)?;
     save(&dir, &mut state)?;
     advance(
+        registry,
         layout,
         &dir,
         &mut state,
@@ -404,7 +410,9 @@ pub fn create(
     Ok(state)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn resume(
+    registry: &Registry,
     layout: &Layout,
     project: &Project,
     id: &str,
@@ -416,6 +424,9 @@ pub fn resume(
     let dir = layout.run_dir(id, false)?;
     let _lock = RunLock::acquire(&dir, recover_lock)?;
     let mut state = load(layout, id)?;
+    if confirmed_policy.approved_providers.iter().any(|id| registry.by_id(id).is_none()) {
+        return Err(store::invalid("approved adapter must be explicitly registered"));
+    }
     if &state.policy != confirmed_policy {
         return Err(store::invalid("resume must explicitly confirm the original run policy, including live permissions and budget"));
     }
@@ -430,6 +441,7 @@ pub fn resume(
     }
     save(&dir, &mut state)?;
     advance(
+        registry,
         layout,
         &dir,
         &mut state,
@@ -441,6 +453,7 @@ pub fn resume(
 }
 
 fn advance(
+    registry: &Registry,
     layout: &Layout,
     dir: &Path,
     state: &mut RunState,
@@ -487,7 +500,7 @@ fn advance(
         state.tasks[index].error = None;
         state.calls_used += 1;
         save(dir, state)?; // Charge and checkpoint before invoking an external process.
-        match invoke(layout, state, index, &candidate, inventory, instruction) {
+        match invoke(registry, layout, state, index, &candidate, inventory, instruction) {
             Ok(result) => {
                 if result.provider != candidate.provider || result.model != candidate.model {
                     state.tasks[index].status = TaskStatus::Blocked;
@@ -617,6 +630,7 @@ mod tests {
     fn mock_runs_end_to_end_and_resume_is_idempotent() {
         let (_temp, layout, project, inventory, policy) = fixture();
         let state = create(
+            &Registry::default(),
             &layout,
             &project,
             "write a report",
@@ -627,6 +641,7 @@ mod tests {
         assert!(state.accepted());
         assert_eq!(state.calls_used, 3);
         let resumed = resume(
+            &Registry::default(),
             &layout, &project, &state.id, &inventory, &policy, false, false,
         )
         .unwrap();
@@ -637,11 +652,11 @@ mod tests {
     #[test]
     fn tampering_is_rejected() {
         let (_temp, layout, project, inventory, policy) = fixture();
-        let state = create(&layout, &project, "goal", policy.clone(), &inventory).unwrap();
+        let state = create(&Registry::default(), &layout, &project, "goal", policy.clone(), &inventory).unwrap();
         let dir = layout.run_dir(&state.id, false).unwrap();
         fs::write(dir.join("work.md"), "tampered").unwrap();
         assert!(accept(&layout, &state.id).is_err());
-        assert!(resume(&layout, &project, &state.id, &inventory, &policy, false, false).is_err());
+        assert!(resume(&Registry::default(), &layout, &project, &state.id, &inventory, &policy, false, false).is_err());
     }
 
     #[test]
@@ -649,7 +664,7 @@ mod tests {
         let (_temp, layout, project, inventory, mut policy) = fixture();
         policy.mock = false;
         policy.approved_providers = vec!["codex".into()];
-        let state = create(&layout, &project, "goal", policy, &inventory).unwrap();
+        let state = create(&Registry::default(), &layout, &project, "goal", policy, &inventory).unwrap();
         assert!(state.blocked());
         assert_eq!(state.calls_used, 0);
     }

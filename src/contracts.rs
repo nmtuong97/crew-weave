@@ -187,9 +187,12 @@ pub struct AgentResult {
 pub type AgentOutcome<T> = Result<T, AgentError>;
 
 pub trait AgentAdapter: Send + Sync {
-    fn id(&self) -> &'static str;
+    fn id(&self) -> &str;
     fn executables(&self) -> &'static [&'static str];
     fn permissions(&self) -> &'static [Permission];
+    fn explicit_executable(&self) -> Option<&Executable> {
+        None
+    }
     fn manual_by_default(&self) -> bool {
         false
     }

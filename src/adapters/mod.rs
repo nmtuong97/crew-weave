@@ -2,6 +2,9 @@
 mod agy;
 mod codex;
 mod qoder;
+mod external;
+
+pub use external::{valid_provider_id, Registry};
 
 use crate::contracts::*;
 use crate::process;
@@ -223,7 +226,7 @@ fn make_result(
 pub struct Mock;
 
 impl AgentAdapter for Mock {
-    fn id(&self) -> &'static str {
+    fn id(&self) -> &str {
         "mock"
     }
 

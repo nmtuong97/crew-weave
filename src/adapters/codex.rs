@@ -189,7 +189,7 @@ fn normalize(output: process::Output, request: &AgentRequest) -> AgentOutcome<Ag
 }
 
 impl AgentAdapter for Codex {
-    fn id(&self) -> &'static str {
+    fn id(&self) -> &str {
         "codex"
     }
 

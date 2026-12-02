@@ -1,5 +1,5 @@
 //! Bounded device inventory; discovery never executes unknown candidates.
-use crate::adapters;
+use crate::adapters::Registry;
 use crate::contracts::*;
 use crate::process;
 use std::collections::BTreeSet;
@@ -159,6 +159,7 @@ const DISCOVERY_ONLY: &[(&str, &[&str])] = &[
 ];
 
 pub fn scan(
+    registry: &Registry,
     project: &Path,
     probe_ids: &[String],
     custom: &[(String, PathBuf)],
@@ -166,7 +167,7 @@ pub fn scan(
 ) -> Inventory {
     let dirs = search_dirs(project);
     let mut providers = Vec::new();
-    for adapter in adapters::registry() {
+    for adapter in registry.entries() {
         let id = adapter.id();
         if disabled.iter().any(|item| item == id) {
             continue;
@@ -177,7 +178,9 @@ pub fn scan(
             .and_then(|(_, path)| fingerprint(path).ok())
             .filter(|exe| !exe.path.starts_with(project));
         // An explicit invalid path must not silently fall back to a different executable.
-        let exe = if custom.iter().any(|(name, _)| name == id) {
+        let exe = if let Some(explicit) = adapter.explicit_executable() {
+            Some(explicit.clone())
+        } else if custom.iter().any(|(name, _)| name == id) {
             exe
         } else {
             find(&dirs, adapter.executables(), project)
@@ -210,16 +213,15 @@ pub fn scan(
                         let _ = fs::remove_dir_all(&self.0);
                     }
                 }
-                let probe_dir = ProbeDirectory(
-                    std::env::temp_dir()
-                        .join(format!("crewweave-probe-{}", crate::store::unique_id())),
-                );
-                fs::create_dir(&probe_dir.0).map_err(|_| {
+                let probe_path = std::env::temp_dir()
+                    .join(format!("crewweave-probe-{}", crate::store::unique_id()));
+                fs::create_dir(&probe_path).map_err(|_| {
                     AgentError::new(
                         ErrorKind::PolicyDenied,
                         "cannot create isolated probe directory",
                     )
                 })?;
+                let probe_dir = ProbeDirectory(probe_path);
                 let cwd = &probe_dir.0;
                 let version = process::run(
                     &provider.executable.path,
@@ -264,7 +266,7 @@ pub fn scan(
         providers.push(provider);
     }
     for (id, candidates) in DISCOVERY_ONLY {
-        if disabled.iter().any(|item| item == id) {
+        if disabled.iter().any(|item| item == id) || registry.by_id(id).is_some() {
             continue;
         }
         if let Some(exe) = find(&dirs, candidates, project) {

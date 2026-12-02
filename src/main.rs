@@ -1,4 +1,4 @@
-use crewweave::{adapters, contracts::*, discovery, project, router, runtime, store};
+use crewweave::{adapters::Registry, contracts::*, discovery, project, router, runtime, store};
 use serde::Serialize;
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -20,6 +20,7 @@ Usage:
   crewweave --help | --version
 
 Common options: --project PATH (default: current directory)
+  --adapter ID=/absolute/executable  Explicit external adapter (repeat each invocation).
 Probe is explicit consent to execute named installed CLIs for version/model metadata.
 Live runs require fresh probes, explicit provider selection, and a bounded call budget.
 Use --native-review to authorize Qoder/Antigravity native permissions (not a strict
@@ -38,6 +39,7 @@ struct Options {
     goal: Option<String>,
     probe: Option<String>,
     custom: Vec<(String, PathBuf)>,
+    external: Vec<(String, PathBuf)>,
     live: Option<String>,
     mock: bool,
     native_review: bool,
@@ -63,13 +65,18 @@ fn parse(args: &[String]) -> AppResult<Options> {
             "--goal" => options.goal = Some(next(&mut iter)?),
             "--probe" => options.probe = Some(next(&mut iter)?),
             "--live" => options.live = Some(next(&mut iter)?),
+            "--adapter" => {
+                let value = next(&mut iter)?;
+                let (id, path) = value.split_once('=').ok_or_else(|| store::invalid("expected --adapter id=/absolute/path"))?;
+                options.external.push((id.to_owned(), PathBuf::from(path)));
+            }
             "--path" => {
                 let value = next(&mut iter)?;
                 let (id, path) = value
                     .split_once('=')
                     .ok_or_else(|| store::invalid("expected --path id=/absolute/path"))?;
                 let path = PathBuf::from(path);
-                if adapters::by_id(id).is_none() || !path.is_absolute() {
+                if !path.is_absolute() {
                     return Err(store::invalid(
                         "custom path must be absolute and use a supported adapter ID",
                     )
@@ -97,12 +104,12 @@ fn parse(args: &[String]) -> AppResult<Options> {
     Ok(options)
 }
 
-fn ids(value: Option<&str>, allow_all: bool) -> AppResult<Vec<String>> {
+fn ids(registry: &Registry, value: Option<&str>, allow_all: bool) -> AppResult<Vec<String>> {
     let Some(value) = value else {
         return Ok(vec![]);
     };
     let mut ids: Vec<String> = if value == "all" && allow_all {
-        adapters::registry()
+        registry.entries()
             .iter()
             .map(|adapter| adapter.id().to_owned())
             .collect()
@@ -111,7 +118,7 @@ fn ids(value: Option<&str>, allow_all: bool) -> AppResult<Vec<String>> {
     };
     ids.sort();
     ids.dedup();
-    if ids.is_empty() || ids.iter().any(|id| adapters::by_id(id).is_none()) {
+    if ids.is_empty() || ids.iter().any(|id| registry.by_id(id).is_none()) {
         return Err(store::invalid("unknown or unsupported provider ID").into());
     }
     Ok(ids)
@@ -134,15 +141,17 @@ fn project_config(layout: &store::Layout) -> AppResult<project::Project> {
     }
 }
 
-fn existing_inventory(layout: &store::Layout, project: &project::Project) -> AppResult<Inventory> {
+fn existing_inventory(registry: &Registry, layout: &store::Layout, project: &project::Project) -> AppResult<Inventory> {
     if layout.inventory().exists() {
-        let inventory: Inventory = store::read_json(&layout.inventory())?;
+        let mut inventory: Inventory = store::read_json(&layout.inventory())?;
         if inventory.schema_version != SCHEMA_VERSION {
             return Err(store::invalid("unsupported inventory schema; run scan").into());
         }
+        inventory.providers.retain(|p| p.status == DiscoveryStatus::AdapterRequired || registry.by_id(&p.id).is_some());
         Ok(inventory)
     } else {
         Ok(discovery::scan(
+            registry,
             &layout.project,
             &[],
             &[],
@@ -152,12 +161,14 @@ fn existing_inventory(layout: &store::Layout, project: &project::Project) -> App
 }
 
 fn scan(
+    registry: &Registry,
     layout: &store::Layout,
     project: &project::Project,
     probe: &[String],
     options: &Options,
 ) -> AppResult<Inventory> {
     let mut inventory = discovery::scan(
+        registry,
         &layout.project,
         probe,
         &options.custom,
@@ -184,10 +195,10 @@ fn scan(
     Ok(inventory)
 }
 
-fn policy(options: &Options) -> AppResult<runtime::Policy> {
+fn policy(registry: &Registry, options: &Options) -> AppResult<runtime::Policy> {
     let policy = runtime::Policy {
         mock: options.live.is_none(),
-        approved_providers: ids(options.live.as_deref(), false)?,
+        approved_providers: ids(registry, options.live.as_deref(), false)?,
         native_review: options.native_review,
         allow_manual: options.allow_manual,
         max_calls: options.max_calls.unwrap_or(3),
@@ -198,6 +209,7 @@ fn policy(options: &Options) -> AppResult<runtime::Policy> {
 }
 
 fn live_inventory(
+    registry: &Registry,
     layout: &store::Layout,
     project: &project::Project,
     policy: &runtime::Policy,
@@ -213,8 +225,9 @@ fn live_inventory(
     } else {
         // Detect without execution and compare with a previously verified path.
         // A replaced binary or a PATH change requires a new explicit scan/probe.
-        let previous = existing_inventory(layout, project)?;
+        let previous = existing_inventory(registry, layout, project)?;
         let detected = discovery::scan(
+            registry,
             &layout.project,
             &[],
             &options.custom,
@@ -235,7 +248,7 @@ fn live_inventory(
             })
             .cloned()
             .collect();
-        let mut inventory = scan(layout, project, &eligible, options)?;
+        let mut inventory = scan(registry, layout, project, &eligible, options)?;
         for provider in &mut inventory.providers {
             if policy.approved_providers.contains(&provider.id) && !eligible.contains(&provider.id)
             {
@@ -271,6 +284,12 @@ fn execute(args: &[String]) -> AppResult<bool> {
         None => std::env::current_dir()?,
     };
     let layout = store::Layout::open(&root)?;
+    let registry = Registry::new(&options.external, &layout.project)?;
+    for (id, _) in &options.custom {
+        if !registry.by_id(id).is_some_and(|a| a.explicit_executable().is_none()) {
+            return Err(store::invalid("--path is only for registered built-in adapters").into());
+        }
+    }
     let mut project = project_config(&layout)?;
     match positional.as_slice() {
         ["init"] => {
@@ -278,9 +297,10 @@ fn execute(args: &[String]) -> AppResult<bool> {
             project = project::inspect(&layout.project, goal, project.disabled_providers.clone());
             store::write_json(&layout.config(), &project)?;
             let inventory = scan(
+                &registry,
                 &layout,
                 &project,
-                &ids(options.probe.as_deref(), true)?,
+                &ids(&registry, options.probe.as_deref(), true)?,
                 &options,
             )?;
             emit(&serde_json::json!({
@@ -292,14 +312,15 @@ fn execute(args: &[String]) -> AppResult<bool> {
         }
         ["scan"] => {
             emit(&scan(
+                &registry,
                 &layout,
                 &project,
-                &ids(options.probe.as_deref(), true)?,
+                &ids(&registry, options.probe.as_deref(), true)?,
                 &options,
             )?)?;
         }
         ["doctor"] | ["providers", "list"] => {
-            let inventory = existing_inventory(&layout, &project)?;
+            let inventory = existing_inventory(&registry, &layout, &project)?;
             emit(&serde_json::json!({
                 "inventory": inventory,
                 "disabled": project.disabled_providers,
@@ -307,7 +328,7 @@ fn execute(args: &[String]) -> AppResult<bool> {
             }))?;
         }
         ["models"] => {
-            emit(&existing_inventory(&layout, &project)?)?;
+            emit(&existing_inventory(&registry, &layout, &project)?)?;
         }
         ["recommend"] => {
             if let Some(goal) = &options.goal {
@@ -316,11 +337,11 @@ fn execute(args: &[String]) -> AppResult<bool> {
             }
             emit(&router::recommend(
                 &project,
-                &existing_inventory(&layout, &project)?,
+                &existing_inventory(&registry, &layout, &project)?,
             ))?;
         }
         ["providers", action @ ("enable" | "disable"), provider] => {
-            if adapters::by_id(provider).is_none() {
+            if registry.by_id(provider).is_none() {
                 return Err(store::invalid("provider has no registered adapter").into());
             }
             project
@@ -339,9 +360,9 @@ fn execute(args: &[String]) -> AppResult<bool> {
                 .filter(|goal| !goal.trim().is_empty())
                 .ok_or_else(|| store::invalid("run requires --goal"))?;
             project = project::inspect(&layout.project, goal, project.disabled_providers.clone());
-            let policy = policy(&options)?;
-            let inventory = live_inventory(&layout, &project, &policy, &options)?;
-            let state = runtime::create(&layout, &project, goal, policy, &inventory)?;
+            let policy = policy(&registry, &options)?;
+            let inventory = live_inventory(&registry, &layout, &project, &policy, &options)?;
+            let state = runtime::create(&registry, &layout, &project, goal, policy, &inventory)?;
             emit(&state)?;
             return Ok(!state.blocked());
         }
@@ -349,15 +370,16 @@ fn execute(args: &[String]) -> AppResult<bool> {
             emit(&runtime::load(&layout, id)?)?;
         }
         ["resume", id] => {
-            let policy = policy(&options)?;
+            let policy = policy(&registry, &options)?;
             let state = runtime::load(&layout, id)?;
             if state.policy != policy {
                 return Err(
                     store::invalid("repeat the original run policy before resuming").into(),
                 );
             }
-            let inventory = live_inventory(&layout, &project, &policy, &options)?;
+            let inventory = live_inventory(&registry, &layout, &project, &policy, &options)?;
             let resumed = runtime::resume(
+                &registry,
                 &layout,
                 &project,
                 id,
@@ -406,6 +428,6 @@ mod tests {
 
     #[test]
     fn unknown_provider_cannot_be_authorized() {
-        assert!(ids(Some("unregistered"), false).is_err());
+        assert!(ids(&Registry::default(), Some("unregistered"), false).is_err());
     }
 }
