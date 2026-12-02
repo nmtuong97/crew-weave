@@ -12,19 +12,31 @@ fn parse_models(text: &str) -> AgentOutcome<Vec<Model>> {
         .filter_map(|line| {
             let line = line.trim();
             let id = line.split_whitespace().next()?;
-            let known_tier = ["auto", "efficient", "performance", "ultimate"].contains(&id);
+            let lower = id.to_ascii_lowercase();
+            let known_tier = [
+                "auto",
+                "efficient",
+                "fast",
+                "performance",
+                "ultimate",
+                "sonus",
+                "cantus",
+            ]
+            .contains(&lower.as_str());
             let known_prefix = [
                 "gpt-",
                 "claude-",
                 "gemini-",
-                "qwen-",
+                "qwen",
                 "deepseek-",
                 "qoder-",
                 "kimi-",
                 "glm-",
+                "step-",
+                "minimax-",
             ]
             .iter()
-            .any(|prefix| id.starts_with(prefix));
+            .any(|prefix| lower.starts_with(prefix));
             if !known_tier && !known_prefix {
                 return None;
             }
@@ -83,17 +95,18 @@ impl AgentAdapter for Qoder {
 
     fn execute(&self, exe: &Executable, request: &AgentRequest) -> AgentOutcome<AgentResult> {
         validate_request(self, request)?;
-        let args = vec![
+        let mut args = vec![
             "-p".to_owned(),
             "--output-format".to_owned(),
             "json".to_owned(),
             "--permission-mode".to_owned(),
             "default".to_owned(),
-            "--max-turns".to_owned(),
-            "8".to_owned(),
             "--model".to_owned(),
             request.model.clone(),
         ];
+        if let Some(effort) = request.effort.as_deref() {
+            args.extend(["--reasoning-effort".to_owned(), effort.to_owned()]);
+        }
         normalize(
             process::run(
                 &exe.path,
@@ -121,6 +134,12 @@ mod tests {
             parse_models("Available models:\nefficient Efficient tier").unwrap()[0].id,
             "efficient"
         );
+        let list = parse_models(
+            "MODEL\nAuto\nUltimate\nFast\nEfficient\nSonus\nCantus\nQwen4-Max\nStep-5\nKimi-K3.1-Pro\nGLM-5.4\nDeepSeek-V4-Pro\nMiniMax-M3.1-Flash\n",
+        )
+        .unwrap();
+        assert_eq!(list.len(), 12);
+        assert!(list.iter().all(|m| m.id != "MODEL"));
         assert!(parse_models("Please sign in first").is_err());
     }
 }
