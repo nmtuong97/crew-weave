@@ -1,6 +1,6 @@
 # Adapter contract (draft v0)
 
-This is a design contract, not an implemented or stable public API.
+This draft describes the target contract. The Rust trait implements metadata inspection, model listing and execution; provider-native resume/cancellation and the external plugin ABI are not stable public APIs.
 
 ## Operations
 

@@ -38,17 +38,15 @@ fn executable_file(path: &Path) -> bool {
     let Ok(metadata) = fs::metadata(path) else {
         return false;
     };
-    if !metadata.is_file() {
-        return false;
-    }
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        if metadata.permissions().mode() & 0o111 == 0 {
-            return false;
-        }
+        metadata.is_file() && metadata.permissions().mode() & 0o111 != 0
     }
-    true
+    #[cfg(not(unix))]
+    {
+        metadata.is_file()
+    }
 }
 
 fn search_dirs(project: &Path) -> Vec<PathBuf> {
@@ -195,6 +193,7 @@ pub fn scan(
             manual_by_default: adapter.manual_by_default(),
             error: None,
             verified_at: None,
+            usage: None,
         };
         if probe_ids.iter().any(|item| item == id) {
             let result = (|| {
@@ -205,10 +204,22 @@ pub fn scan(
                     ));
                 }
                 // Probe from a neutral directory, not the project: avoid project hooks.
-                let cwd = std::env::temp_dir();
+                struct ProbeDirectory(PathBuf);
+                impl Drop for ProbeDirectory {
+                    fn drop(&mut self) {
+                        let _ = fs::remove_dir_all(&self.0);
+                    }
+                }
+                let probe_dir = ProbeDirectory(std::env::temp_dir().join(format!(
+                    "crewweave-probe-{}", crate::store::unique_id()
+                )));
+                fs::create_dir(&probe_dir.0).map_err(|_| AgentError::new(
+                    ErrorKind::PolicyDenied, "cannot create isolated probe directory"
+                ))?;
+                let cwd = &probe_dir.0;
                 let version = process::run(
                     &provider.executable.path,
-                    &cwd,
+                    cwd,
                     &["--version".to_owned()],
                     None,
                     Duration::from_secs(10),
@@ -224,14 +235,15 @@ pub fn scan(
                         AgentError::new(ErrorKind::InvalidOutput, "empty version output")
                     })?;
                 provider.version = Some(version.chars().take(160).collect());
-                let models = adapter.list_models(&provider.executable, &cwd)?;
+                let metadata = adapter.inspect(&provider.executable, cwd)?;
                 if !unchanged(&provider.executable) {
                     return Err(AgentError::new(
                         ErrorKind::PolicyDenied,
                         "executable changed during probe",
                     ));
                 }
-                provider.models = models;
+                provider.models = metadata.models;
+                provider.usage = metadata.usage;
                 Ok(())
             })();
             match result {
@@ -262,6 +274,7 @@ pub fn scan(
                 manual_by_default: true,
                 error: None,
                 verified_at: None,
+            usage: None,
             });
         }
     }

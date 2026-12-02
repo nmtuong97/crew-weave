@@ -77,8 +77,25 @@ pub fn rank(
         } else {
             continue;
         };
+        // An account-level window is a soft signal, not a per-model quota.
+        // Ignore stale or already-reset windows rather than inferring a new quota.
+        let pressure = provider.usage.as_ref().and_then(|usage| {
+            let now = discovery::now();
+            if now.saturating_sub(usage.observed_at) > 300 {
+                return None;
+            }
+            usage.windows.iter()
+                .filter(|window| window.resets_at.is_none_or(|reset| reset > now))
+                .map(|window| window.used_percent)
+                .filter(|percent| percent.is_finite())
+                .reduce(f64::max)
+        });
+        let quota_penalty = pressure.map_or(0, |used| if used >= 100.0 { 30 } else if used >= 90.0 { 15 } else { 0 });
         for model in &provider.models {
-            if model.quota_remaining == Some(0) {
+            if model.quota_remaining == Some(0)
+                || (!model.input_modalities.is_empty()
+                    && !model.input_modalities.iter().any(|value| value == "text"))
+            {
                 continue;
             }
             let effort_preference: &[&str] = match role {
@@ -96,16 +113,21 @@ pub fn rank(
                 } else {
                     0
                 };
-            let score = tier_score(role, model.tier)
-                - independence_penalty
+            // A verified zero multiplier is a useful signal for low-risk tasks,
+            // but it does not guarantee free or unlimited execution.
+            let economy_bonus = if matches!(role, Role::Assistant | Role::Specialist)
+                && model.credit_multiplier.as_deref() == Some("0")
+                && model.credit_multiplier_source.is_some()
+            { 8 } else { 0 };
+            let score = tier_score(role, model.tier) + economy_bonus
+                - independence_penalty - quota_penalty
                 - if provider.manual_by_default { 5 } else { 0 };
             ranked.push(Candidate {
                 provider: provider.id.clone(), model: model.id.clone(), effort,
                 permission: actual_permission, score, manual: provider.manual_by_default,
-                rationale: format!("Tier {:?} ({}); quota/credit {}; permission {:?}; score is heuristic, not benchmark.",
-                    model.tier, model.tier_source,
-                    if model.quota_remaining.is_some() && model.credit_multiplier.is_some() { "reported" } else { "not fully known" },
-                    actual_permission),
+                rationale: format!("Tier {:?} ({}); account pressure {:?}%; credit multiplier {:?}; model quota {:?}; permission {:?}; score is heuristic, not benchmark.",
+                    model.tier, model.tier_source, pressure, model.credit_multiplier,
+                    model.quota_remaining, actual_permission),
             });
         }
     }
@@ -162,11 +184,14 @@ mod tests {
                 source: "fixture".into(),
                 quota_remaining: None,
                 credit_multiplier: None,
+                credit_multiplier_source: None,
+                input_modalities: vec![],
             }],
             permissions: vec![Permission::ReadOnly],
             manual_by_default: manual,
             error: None,
             verified_at: Some(discovery::now()),
+            usage: None,
         }
     }
 
@@ -215,6 +240,25 @@ mod tests {
             None
         )
         .is_empty());
+    }
+
+    #[test]
+    fn stale_account_pressure_is_not_used_and_non_text_models_are_filtered() {
+        let mut a = provider("a", Tier::Balanced, false, DiscoveryStatus::Verified);
+        a.usage = Some(UsageSnapshot {
+            source: "fixture".into(),
+            observed_at: discovery::now().saturating_sub(600),
+            windows: vec![UsageWindow {
+                bucket: "test".into(), window: "primary".into(), used_percent: 100.0,
+                duration_minutes: None, resets_at: None,
+            }],
+        });
+        let mut b = provider("b", Tier::Expert, false, DiscoveryStatus::Verified);
+        b.models[0].input_modalities = vec!["image".into()];
+        let inventory = Inventory { schema_version: SCHEMA_VERSION, scanned_at: discovery::now(), providers: vec![a, b] };
+        let ranked = rank(&inventory, Role::Manager, &[], &[], Permission::ReadOnly, false, false, None);
+        assert_eq!(ranked.len(), 1);
+        assert_eq!(ranked[0].score, 90);
     }
 
     #[test]

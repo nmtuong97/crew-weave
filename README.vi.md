@@ -37,7 +37,7 @@ cargo run -- status RUN_ID
 cargo run -- accept RUN_ID --yes
 ~~~
 
-Qoder cần thêm --native-review; Antigravity cần thêm --allow-manual. Native review không tương đương sandbox read-only; chạy từ thư mục tạm với prompt giới hạn. Quota chưa truy vấn được giữ ở trạng thái unknown; số lượt gọi không phải giới hạn tiền/credit tuyệt đối. Chỉ tạo bản thảo hoặc patch text, chưa tự áp dụng code. Kiểm chứng thực tế phải thực hiện trên thiết bị của người dùng.
+Qoder cần thêm --native-review; Antigravity cần thêm --allow-manual. Native review không tương đương sandbox read-only; chạy từ thư mục tạm với prompt giới hạn. Live chỉ chạy CLI đã được xác minh đường dẫn/fingerprint trước đó. Codex có thể trả về cửa sổ rate limit, Qoder có thể trả về price_factor; quota chưa truy vấn được giữ ở trạng thái unknown; số lượt gọi không phải giới hạn tiền/credit tuyệt đối. Chỉ tạo bản thảo hoặc patch text, chưa tự áp dụng code. Kiểm chứng thực tế phải thực hiện trên thiết bị của người dùng.
 
 ## Tài liệu
 

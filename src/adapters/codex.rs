@@ -29,7 +29,41 @@ fn rpc_send(writer: &mut impl Write, request: &Value) -> AgentOutcome<()> {
         .map_err(|_| AgentError::new(ErrorKind::Failed, "app-server input failed"))
 }
 
-fn list_via_app_server(exe: &Executable, cwd: &Path) -> AgentOutcome<Vec<Model>> {
+fn parse_usage(value: &Value, observed_at: u64) -> Option<UsageSnapshot> {
+    let limits = value.get("rateLimits")?;
+    let bucket = limits.get("limitId").and_then(Value::as_str).unwrap_or("default");
+    if !valid_model_id(bucket) {
+        return None;
+    }
+    let windows: Vec<UsageWindow> = ["primary", "secondary"]
+        .into_iter()
+        .filter_map(|name| {
+            let window = limits.get(name)?;
+            let percent = window.get("usedPercent")?.as_f64()?;
+            if !(0.0..=1000.0).contains(&percent) {
+                return None;
+            }
+            Some(UsageWindow {
+                bucket: bucket.to_owned(),
+                window: name.to_owned(),
+                used_percent: percent,
+                duration_minutes: window.get("windowDurationMins").and_then(Value::as_u64),
+                resets_at: window.get("resetsAt").and_then(Value::as_u64),
+            })
+        })
+        .collect();
+    if windows.is_empty() {
+        None
+    } else {
+        Some(UsageSnapshot {
+            source: "codex app-server account/rateLimits/read".into(),
+            observed_at,
+            windows,
+        })
+    }
+}
+
+fn list_via_app_server(exe: &Executable, cwd: &Path) -> AgentOutcome<ModelMetadata> {
     let mut child = process::command(&exe.path, cwd)
         .arg("app-server")
         .stderr(Stdio::null())
@@ -77,7 +111,14 @@ fn list_via_app_server(exe: &Executable, cwd: &Path) -> AgentOutcome<Vec<Model>>
                 .and_then(Value::as_str)
                 .map(str::to_owned);
             if cursor.is_none() {
-                return nonempty_models(models);
+                let models = nonempty_models(models)?;
+                // Metadata only; do not read account identities, reset-credit IDs,
+                // credentials, or call any mutation/reset API.
+                let usage = rpc_send(&mut writer, &json!({"method":"account/rateLimits/read","id":22}))
+                    .and_then(|_| rpc_read(&rx, 22, Instant::now() + Duration::from_secs(5)))
+                    .ok()
+                    .and_then(|value| parse_usage(&value, crate::discovery::now()));
+                return Ok(ModelMetadata { models, usage });
             }
         }
         Err(AgentError::new(
@@ -155,6 +196,10 @@ impl AgentAdapter for Codex {
     }
 
     fn list_models(&self, exe: &Executable, cwd: &Path) -> AgentOutcome<Vec<Model>> {
+        list_via_app_server(exe, cwd).map(|metadata| metadata.models)
+    }
+
+    fn inspect(&self, exe: &Executable, cwd: &Path) -> AgentOutcome<ModelMetadata> {
         list_via_app_server(exe, cwd)
     }
 
@@ -206,6 +251,18 @@ impl AgentAdapter for Codex {
 mod tests {
     use super::*;
     use crate::contracts::Role;
+
+    #[test]
+    fn quota_snapshot_is_bounded_and_does_not_capture_credit_ids() {
+        let fixture = json!({"rateLimits":{"limitId":"codex","primary":{
+            "usedPercent":91.5,"windowDurationMins":300,"resetsAt":12345
+        },"secondary":null},"rateLimitResetCredits":{"credits":[{"id":"secret-id"}]}});
+        let usage = parse_usage(&fixture, 100).expect("quota fixture");
+        assert_eq!(usage.windows[0].used_percent, 91.5);
+        assert_eq!(usage.windows[0].resets_at, Some(12345));
+        assert!(!serde_json::to_string(&usage).unwrap().contains("secret-id"));
+        assert!(parse_usage(&json!({}), 100).is_none());
+    }
 
     fn request() -> AgentRequest {
         AgentRequest {

@@ -70,6 +70,33 @@ pub struct Model {
     pub source: String,
     pub quota_remaining: Option<u64>,
     pub credit_multiplier: Option<String>,
+    #[serde(default)]
+    pub credit_multiplier_source: Option<String>,
+    // Empty means the CLI did not report input modalities.
+    #[serde(default)]
+    pub input_modalities: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UsageWindow {
+    pub bucket: String,
+    pub window: String,
+    pub used_percent: f64,
+    pub duration_minutes: Option<u64>,
+    pub resets_at: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UsageSnapshot {
+    pub source: String,
+    pub observed_at: u64,
+    pub windows: Vec<UsageWindow>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ModelMetadata {
+    pub models: Vec<Model>,
+    pub usage: Option<UsageSnapshot>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -98,6 +125,8 @@ pub struct Provider {
     pub manual_by_default: bool,
     pub error: Option<AgentError>,
     pub verified_at: Option<u64>,
+    #[serde(default)]
+    pub usage: Option<UsageSnapshot>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -165,5 +194,11 @@ pub trait AgentAdapter: Send + Sync {
         false
     }
     fn list_models(&self, exe: &Executable, cwd: &std::path::Path) -> AgentOutcome<Vec<Model>>;
+    fn inspect(&self, exe: &Executable, cwd: &std::path::Path) -> AgentOutcome<ModelMetadata> {
+        Ok(ModelMetadata {
+            models: self.list_models(exe, cwd)?,
+            usage: None,
+        })
+    }
     fn execute(&self, exe: &Executable, request: &AgentRequest) -> AgentOutcome<AgentResult>;
 }

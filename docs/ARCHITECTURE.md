@@ -1,4 +1,4 @@
-# Architecture (initial design, not implemented)
+# Architecture (technical MVP candidate)
 
 ## Layers
 
@@ -33,4 +33,4 @@ Workers submit artifacts; reviewers accept only after verification. Bounded retr
 
 ## Initial implementation direction
 
-A dependency-light Rust CLI scaffold is the starting point, not a final language lock-in. Separate deterministic runtime operations from optional AI skill instructions. Avoid network calls or plugin installation during default unit tests. See the [adapter contract](ADAPTER_CONTRACT.md) and [roadmap](ROADMAP.md).
+The dependency-light Rust runtime implements the initial contracts, adapter registry, discovery, recommendation and sequential draft workflow. Build and real-device validation gates remain mandatory. Separate deterministic runtime operations from optional AI skill instructions. Avoid network calls or plugin installation during default unit tests. See the [adapter contract](ADAPTER_CONTRACT.md) and [roadmap](ROADMAP.md).

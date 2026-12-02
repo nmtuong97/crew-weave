@@ -59,7 +59,7 @@ cargo run -- run --goal "Review this repository and draft a change plan" --live 
 cargo run -- accept RUN_ID --yes
 ~~~
 
-Qoder requires explicit `--native-review`; Antigravity also requires `--allow-manual`. Native-review mode is not a strict read-only sandbox and starts from a temporary directory with the bounded prompt, not the project. Do not use it with untrusted providers or confidential material. No dangerous approval bypass flags are used. Unknown quota remains unknown; call limits are not monetary budgets.
+Qoder requires explicit `--native-review`; Antigravity also requires `--allow-manual`. Native-review mode is not a strict read-only sandbox and starts from a temporary directory with the bounded prompt, not the project. Do not use it with untrusted providers or confidential material. No dangerous approval bypass flags are used. Live invocation requires a previously verified executable fingerprint and an unchanged path; re-probe after an update. Codex may report account rate-limit windows and Qoder may report price_factor; missing quota remains unknown. Call limits are not monetary budgets.
 
 Live execution produces draft reports or patch text, not automatically applied code edits or releases. Human acceptance is explicit and requires matching evidence hashes. Architect and assistant are recommendation roles; the MVP workflow runs manager, specialist and reviewer sequentially. A reviewer may share the same model when no independent candidate is eligible.
 

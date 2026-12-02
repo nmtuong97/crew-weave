@@ -63,6 +63,8 @@ fn model(id: &str, label: &str, efforts: Vec<String>, source: &str) -> Option<Mo
         source: source.to_owned(),
         quota_remaining: None,
         credit_multiplier: None,
+        credit_multiplier_source: None,
+        input_modalities: vec![],
     })
 }
 
@@ -132,7 +134,27 @@ fn json_models(value: &Value, source: &str) -> Vec<Model> {
                 })
                 .map(str::to_owned)
                 .collect();
-            model(id, label, efforts, source)
+            let mut entry = model(id, label, efforts, source)?;
+            entry.input_modalities = row
+                .get("inputModalities")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .filter(|value| ["text", "image", "audio", "video"].contains(value))
+                .map(str::to_owned)
+                .collect();
+            // Qoder documents price_factor in the server-side model list.
+            // Only use it when the official CLI actually returns that field.
+            if source == "qoder --list-models" {
+                if let Some(factor) = row.get("price_factor").and_then(Value::as_f64) {
+                    if (0.0..=1000.0).contains(&factor) {
+                        entry.credit_multiplier = Some(factor.to_string());
+                        entry.credit_multiplier_source = Some(source.to_owned());
+                    }
+                }
+            }
+            Some(entry)
         })
         .collect()
 }
@@ -223,6 +245,8 @@ impl AgentAdapter for Mock {
             source: "mock".to_owned(),
             quota_remaining: None,
             credit_multiplier: None,
+        credit_multiplier_source: None,
+        input_modalities: vec![],
         }])
     }
 

@@ -190,6 +190,26 @@ pub fn classify_failure(text: &str) -> AgentError {
 mod tests {
     use super::*;
 
+    // The same Rust test binary acts as a deterministic child process. No shell
+    // script, provider account or real subscription is needed.
+    #[test]
+    #[ignore = "subprocess fixture, invoked only by the timeout test"]
+    fn fixture_sleeps() {
+        thread::sleep(Duration::from_secs(5));
+    }
+
+    #[test]
+    fn timeout_stops_supervised_child() {
+        let exe = std::env::current_exe().unwrap();
+        let cwd = std::env::temp_dir();
+        let args = ["--ignored", "--exact", "process::tests::fixture_sleeps", "--nocapture"]
+            .map(str::to_owned);
+        let start = Instant::now();
+        let result = run(&exe, &cwd, &args, None, Duration::from_millis(100));
+        assert!(matches!(result, Err(AgentError { kind: ErrorKind::Timeout, .. })));
+        assert!(start.elapsed() < Duration::from_secs(4));
+    }
+
     #[test]
     fn errors_are_normalized_without_leaking_raw_text() {
         let e = classify_failure("429 rate limit; private token=example");
