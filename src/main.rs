@@ -15,10 +15,10 @@ Usage:
   crewweave models
   crewweave diagnose PROVIDER OUTPUT_FILE
   crewweave recommend [--goal "..."]
-  crewweave team show|validate|approve|refresh [--goal "..."] [--max-calls N] [--yes]
+  crewweave team show|validate|approve|refresh|design [--goal "..."] [--max-calls N] [--yes]
   crewweave approve-execution --goal "..." --live PROVIDERS [--max-calls N] [--campaign ID] --yes
   crewweave providers list|enable|disable [provider]
-  crewweave run --goal "..." [--mock] [--dag] [--concurrency N]
+  crewweave run --goal "..." [--mock] [--dag] [--plan FILE] [--concurrency N]
   crewweave run --goal "..." --live codex,qoder --max-calls 3 [--dag]
   crewweave status RUN_ID
   crewweave inspect RUN_ID
@@ -66,6 +66,7 @@ struct Options {
     concurrency: Option<usize>,
     dag: bool,
     bundle: Option<PathBuf>,
+    plan: Option<PathBuf>,
     digest: Option<String>,
     retry: bool,
     recover_lock: bool,
@@ -112,6 +113,7 @@ fn parse(args: &[String]) -> AppResult<Options> {
             "--campaign" => options.campaign = Some(next(&mut iter)?),
             "--concurrency" => options.concurrency = Some(next(&mut iter)?.parse()?),
             "--bundle" => options.bundle = Some(PathBuf::from(next(&mut iter)?)),
+            "--plan" => options.plan = Some(PathBuf::from(next(&mut iter)?)),
             "--digest" => options.digest = Some(next(&mut iter)?),
             "--dag" => options.dag = true,
             "--mock" => options.mock = true,
@@ -402,10 +404,37 @@ fn execute(args: &[String]) -> AppResult<bool> {
                 project =
                     project::inspect(&layout.project, goal, project.disabled_providers.clone());
             }
-            emit(&router::recommend(
-                &project,
-                &existing_inventory(&registry, &layout, &project)?,
+            let inv = existing_inventory(&registry, &layout, &project)?;
+            let metrics = journal::summarize(&journal::load(&layout)?);
+            let team = team::load_proposal(&layout)
+                .unwrap_or_else(|_| team::propose(&project, None, options.max_calls.unwrap_or(3)));
+            emit(&router::recommend_for_team(
+                &team,
+                &inv,
+                &project.disabled_providers,
+                &metrics,
             ))?;
+        }
+        ["team", "design"] => {
+            if options.live.is_some() && !options.yes {
+                return Err(store::invalid("live team design requires explicit --yes").into());
+            }
+            let goal = options
+                .goal
+                .clone()
+                .filter(|g| !g.trim().is_empty())
+                .unwrap_or_else(|| project.goal.clone());
+            project = project::inspect(&layout.project, &goal, project.disabled_providers.clone());
+            let pol = policy(&registry, &options)?;
+            let inv = live_inventory(&registry, &layout, &project, &pol, &options)?;
+            let ctx = project::curate_context(&layout.project, &project);
+            let designed =
+                team::design_with_ai(&registry, &layout, &project, &ctx, &goal, &pol, &inv)?;
+            emit(&serde_json::json!({
+                "proposal": designed,
+                "approved": team::is_approved(&layout, &designed),
+                "note": "Review the designed proposal and run `team approve --yes` before live execution.",
+            }))?;
         }
         ["team", action @ ("show" | "validate" | "approve" | "refresh")] => {
             let budget = options.max_calls.unwrap_or(3).clamp(1, 12);
@@ -539,7 +568,16 @@ fn execute(args: &[String]) -> AppResult<bool> {
             let policy = policy(&registry, &options)?;
             let inventory = live_inventory(&registry, &layout, &project, &policy, &options)?;
             if options.dag {
-                let state = dag::create_dag_run(
+                let explicit_graph = match &options.plan {
+                    Some(plan_path) => {
+                        let bytes = store::read(plan_path)?;
+                        let text = String::from_utf8(bytes)
+                            .map_err(|_| store::invalid("plan file is not UTF-8"))?;
+                        Some(dag::parse_task_graph(&text, goal)?)
+                    }
+                    None => None,
+                };
+                let state = dag::create_dag_run_with_graph(
                     &registry,
                     &layout,
                     &project,
@@ -547,6 +585,7 @@ fn execute(args: &[String]) -> AppResult<bool> {
                     policy,
                     &inventory,
                     options.concurrency.unwrap_or(1),
+                    explicit_graph,
                 )?;
                 emit(&state)?;
                 return Ok(!state.blocked());

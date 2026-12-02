@@ -3,6 +3,7 @@ use crate::contracts::*;
 use crate::discovery;
 use crate::journal::{self, ModelMetrics};
 use crate::project::Project;
+use crate::team::TeamProposal;
 use serde::{Deserialize, Serialize};
 
 pub const MAX_CATALOG_AGE: u64 = 24 * 60 * 60;
@@ -219,6 +220,49 @@ pub fn recommend(project: &Project, inventory: &Inventory) -> Vec<Recommendation
             },
         }
     }).collect()
+}
+
+pub fn recommend_for_team(
+    team: &TeamProposal,
+    inventory: &Inventory,
+    disabled: &[String],
+    metrics: &[ModelMetrics],
+) -> Vec<Recommendation> {
+    team.roles
+        .iter()
+        .map(|spec| {
+            let mut ranked = rank_with_journal(
+                inventory,
+                spec.responsibility,
+                &[],
+                disabled,
+                spec.permission,
+                true,
+                true,
+                None,
+                metrics,
+            );
+            let primary = if ranked.is_empty() {
+                None
+            } else {
+                Some(ranked.remove(0))
+            };
+            Recommendation {
+                role: spec.responsibility,
+                specialization: spec.specialization.clone(),
+                task_classes: spec.task_classes.clone(),
+                primary,
+                fallback: ranked.into_iter().take(3).collect(),
+                note: if spec.responsibility == Role::Assistant {
+                    "Use deterministic local tools first; candidate is for semantic tasks only."
+                        .into()
+                } else {
+                    "Recommendation only; explicitly approve live provider permissions and call budget."
+                        .into()
+                },
+            }
+        })
+        .collect()
 }
 
 #[cfg(test)]

@@ -18,6 +18,14 @@ use std::sync::Mutex;
 pub const MAX_DAG_TASKS: usize = 16;
 pub const MAX_DAG_DEPTH: usize = 8;
 pub const MAX_DAG_FAN_OUT: usize = 6;
+pub const KNOWN_VERIFIER_IDS: &[&str] = &[
+    "nonempty",
+    "sha256",
+    "artifact_schema",
+    "cargo_check",
+    "cargo_test",
+    "rubric_check",
+];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -131,8 +139,33 @@ pub fn validate_graph(graph: &TaskGraph, team: &TeamProposal, max_calls: u32) ->
         if !valid_task_id(&task.id) || by_id.insert(task.id.as_str(), task).is_some() {
             return Err(store::invalid("invalid or duplicate DAG task id"));
         }
-        if !team.roles.iter().any(|r| r.id == task.role_id) {
+        let Some(team_role) = team.roles.iter().find(|r| r.id == task.role_id) else {
             return Err(store::invalid("DAG task references unknown team role"));
+        };
+        if task.role != team_role.responsibility {
+            return Err(store::invalid(
+                "DAG task role mismatches team role responsibility",
+            ));
+        }
+        if task.permission == Permission::WorkspaceWrite
+            && team_role.permission == Permission::ReadOnly
+        {
+            return Err(store::invalid(
+                "DAG task permission exceeds team role permission",
+            ));
+        }
+        for cap in &task.required_capabilities {
+            let allowed_det = task.deterministic_only && cap == "deterministic_tools";
+            if !allowed_det && !team_role.required_capabilities.contains(cap) {
+                return Err(store::invalid(
+                    "DAG task capability not granted by team role",
+                ));
+            }
+        }
+        for v in &task.verifier_ids {
+            if !KNOWN_VERIFIER_IDS.contains(&v.as_str()) {
+                return Err(store::invalid("unsupported verifier ID in DAG task"));
+            }
         }
         if task.timeout_seconds == 0 || task.timeout_seconds > 3600 || task.max_retries > 3 {
             return Err(store::invalid("invalid DAG task bounds"));
@@ -209,7 +242,7 @@ pub fn validate_graph(graph: &TaskGraph, team: &TeamProposal, max_calls: u32) ->
 }
 
 pub fn plan_for_project(
-    _project: &Project,
+    project: &Project,
     team: &TeamProposal,
     goal: &str,
     max_calls: u32,
@@ -230,6 +263,11 @@ pub fn plan_for_project(
         .iter()
         .find(|r| r.responsibility == Role::Manager)
         .unwrap_or(first_role);
+    let assistant_role = team
+        .roles
+        .iter()
+        .find(|r| r.responsibility == Role::Assistant)
+        .unwrap_or(first_role);
 
     let tasks = if team.roles.len() == 1 || max_calls < 4 {
         let mut list = vec![DagTaskSpec {
@@ -249,7 +287,7 @@ pub fn plan_for_project(
             max_retries: 1,
             budget_calls: 1,
         }];
-        if max_calls >= 2 {
+        if max_calls >= 2 && team.roles.len() > 1 {
             list.push(DagTaskSpec {
                 id: "review".into(),
                 goal: format!("Independently review deliverable for: {goal}"),
@@ -269,6 +307,148 @@ pub fn plan_for_project(
             });
         }
         list
+    } else if project.domain == "content" {
+        vec![
+            DagTaskSpec {
+                id: "outline".into(),
+                goal: format!("Create editorial outline for: {goal}"),
+                role_id: manager_role.id.clone(),
+                role: manager_role.responsibility,
+                depends_on: vec![],
+                required_capabilities: manager_role.required_capabilities.clone(),
+                permission: manager_role.permission,
+                expected_outputs: vec!["outline.md".into()],
+                acceptance_criteria: manager_role.acceptance_rubric.clone(),
+                verifier_ids: vec!["nonempty".into(), "sha256".into()],
+                deterministic_only: false,
+                risk: "low".into(),
+                timeout_seconds: 120,
+                max_retries: 1,
+                budget_calls: 1,
+            },
+            DagTaskSpec {
+                id: "draft".into(),
+                goal: format!("Draft content deliverable for: {goal}"),
+                role_id: specialist_role.id.clone(),
+                role: specialist_role.responsibility,
+                depends_on: vec!["outline".into()],
+                required_capabilities: specialist_role.required_capabilities.clone(),
+                permission: specialist_role.permission,
+                expected_outputs: vec!["draft.md".into()],
+                acceptance_criteria: specialist_role.acceptance_rubric.clone(),
+                verifier_ids: vec!["nonempty".into(), "sha256".into(), "rubric_check".into()],
+                deterministic_only: false,
+                risk: "medium".into(),
+                timeout_seconds: 120,
+                max_retries: 1,
+                budget_calls: 1,
+            },
+            DagTaskSpec {
+                id: "fact_check".into(),
+                goal: format!("Fact-check draft against context for: {goal}"),
+                role_id: reviewer_role.id.clone(),
+                role: reviewer_role.responsibility,
+                depends_on: vec!["draft".into()],
+                required_capabilities: reviewer_role.required_capabilities.clone(),
+                permission: reviewer_role.permission,
+                expected_outputs: vec!["fact_check.md".into()],
+                acceptance_criteria: reviewer_role.acceptance_rubric.clone(),
+                verifier_ids: vec!["nonempty".into(), "sha256".into()],
+                deterministic_only: false,
+                risk: "low".into(),
+                timeout_seconds: 120,
+                max_retries: 1,
+                budget_calls: 1,
+            },
+            DagTaskSpec {
+                id: "edit_review".into(),
+                goal: format!("Final editorial polish and sign-off for: {goal}"),
+                role_id: manager_role.id.clone(),
+                role: manager_role.responsibility,
+                depends_on: vec!["fact_check".into()],
+                required_capabilities: manager_role.required_capabilities.clone(),
+                permission: manager_role.permission,
+                expected_outputs: vec!["edit_review.md".into()],
+                acceptance_criteria: manager_role.acceptance_rubric.clone(),
+                verifier_ids: vec!["nonempty".into(), "sha256".into()],
+                deterministic_only: false,
+                risk: "low".into(),
+                timeout_seconds: 120,
+                max_retries: 1,
+                budget_calls: 1,
+            },
+        ]
+    } else if project.domain == "research" || project.domain == "data" {
+        vec![
+            DagTaskSpec {
+                id: "source_analysis".into(),
+                goal: format!("Analyze primary evidence for: {goal}"),
+                role_id: specialist_role.id.clone(),
+                role: specialist_role.responsibility,
+                depends_on: vec![],
+                required_capabilities: specialist_role.required_capabilities.clone(),
+                permission: specialist_role.permission,
+                expected_outputs: vec!["source_analysis.md".into()],
+                acceptance_criteria: specialist_role.acceptance_rubric.clone(),
+                verifier_ids: vec!["nonempty".into(), "sha256".into()],
+                deterministic_only: false,
+                risk: "low".into(),
+                timeout_seconds: 120,
+                max_retries: 1,
+                budget_calls: 1,
+            },
+            DagTaskSpec {
+                id: "counter_evidence".into(),
+                goal: format!("Examine edge cases and limitations for: {goal}"),
+                role_id: specialist_role.id.clone(),
+                role: specialist_role.responsibility,
+                depends_on: vec![],
+                required_capabilities: specialist_role.required_capabilities.clone(),
+                permission: specialist_role.permission,
+                expected_outputs: vec!["counter_evidence.md".into()],
+                acceptance_criteria: specialist_role.acceptance_rubric.clone(),
+                verifier_ids: vec!["nonempty".into(), "sha256".into()],
+                deterministic_only: false,
+                risk: "low".into(),
+                timeout_seconds: 120,
+                max_retries: 1,
+                budget_calls: 1,
+            },
+            DagTaskSpec {
+                id: "synthesize".into(),
+                goal: "Deterministic synthesis verification of research streams".into(),
+                role_id: first_role.id.clone(),
+                role: first_role.responsibility,
+                depends_on: vec!["source_analysis".into(), "counter_evidence".into()],
+                required_capabilities: vec!["deterministic_tools".into()],
+                permission: Permission::ReadOnly,
+                expected_outputs: vec!["synthesize.md".into()],
+                acceptance_criteria: vec!["Both research streams exist and match SHA-256".into()],
+                verifier_ids: vec!["sha256".into()],
+                deterministic_only: true,
+                risk: "low".into(),
+                timeout_seconds: 30,
+                max_retries: 0,
+                budget_calls: 0,
+            },
+            DagTaskSpec {
+                id: "review".into(),
+                goal: format!("Independently review research synthesis for: {goal}"),
+                role_id: reviewer_role.id.clone(),
+                role: reviewer_role.responsibility,
+                depends_on: vec!["synthesize".into()],
+                required_capabilities: reviewer_role.required_capabilities.clone(),
+                permission: reviewer_role.permission,
+                expected_outputs: vec!["review.md".into()],
+                acceptance_criteria: reviewer_role.acceptance_rubric.clone(),
+                verifier_ids: vec!["nonempty".into(), "sha256".into()],
+                deterministic_only: false,
+                risk: "low".into(),
+                timeout_seconds: 120,
+                max_retries: 1,
+                budget_calls: 1,
+            },
+        ]
     } else {
         vec![
             DagTaskSpec {
@@ -325,8 +505,8 @@ pub fn plan_for_project(
             DagTaskSpec {
                 id: "join_verify".into(),
                 goal: "Deterministic join verification of branch artifacts".into(),
-                role_id: first_role.id.clone(),
-                role: Role::Assistant,
+                role_id: assistant_role.id.clone(),
+                role: assistant_role.responsibility,
                 depends_on: vec!["work_primary".into(), "work_supporting".into()],
                 required_capabilities: vec!["deterministic_tools".into()],
                 permission: Permission::ReadOnly,
@@ -364,6 +544,92 @@ pub fn plan_for_project(
         goal: goal.to_owned(),
         tasks,
     }
+}
+
+pub fn parse_task_graph(raw_json: &str, goal: &str) -> io::Result<TaskGraph> {
+    let trimmed = raw_json.trim();
+    let json_slice = if let Some(start) = trimmed.find('{') {
+        if let Some(end) = trimmed.rfind('}') {
+            &trimmed[start..=end]
+        } else {
+            trimmed
+        }
+    } else {
+        trimmed
+    };
+    let mut graph: TaskGraph = serde_json::from_str(json_slice)
+        .map_err(|e| store::invalid(&format!("malformed planner TaskGraph JSON: {e}")))?;
+    if graph.goal.trim().is_empty() {
+        graph.goal = goal.to_owned();
+    }
+    Ok(graph)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn plan_with_gateway(
+    registry: &Registry,
+    layout: &Layout,
+    project: &Project,
+    team: &TeamProposal,
+    goal: &str,
+    policy: &Policy,
+    inventory: &Inventory,
+) -> io::Result<TaskGraph> {
+    if policy.mock {
+        let g = plan_for_project(project, team, goal, policy.max_calls);
+        validate_graph(&g, team, policy.max_calls)?;
+        return Ok(g);
+    }
+    let planner_role = team
+        .roles
+        .iter()
+        .find(|r| r.responsibility == Role::Manager)
+        .unwrap_or(&team.roles[0]);
+    let candidate = router::rank(
+        inventory,
+        planner_role.responsibility,
+        &policy.approved_providers,
+        &project.disabled_providers,
+        planner_role.permission,
+        policy.native_review,
+        policy.allow_manual,
+        None,
+    )
+    .into_iter()
+    .next()
+    .ok_or_else(|| store::invalid("no eligible planner candidate"))?;
+
+    let ctx_digest = gateway::context_scope_digest(&project.domain, &project.signals);
+    let run_id = format!("plan-{}", store::unique_id());
+    layout.run_dir(&run_id, true)?;
+    let team_json = serde_json::to_string_pretty(team).unwrap_or_default();
+    let prompt = format!(
+        "Produce a bounded TaskGraph JSON for goal: {goal}\nMax calls: {}\nTeamProposal:\n{team_json}",
+        policy.max_calls
+    );
+    let result = gateway::execute_inference(GatewayRequest {
+        registry,
+        layout,
+        run_id: &run_id,
+        task_id: "adaptive_plan",
+        attempt: 1,
+        role: planner_role.responsibility,
+        required_capabilities: &planner_role.required_capabilities,
+        goal,
+        context_scope_digest: &ctx_digest,
+        team,
+        policy,
+        inventory,
+        disabled_providers: &project.disabled_providers,
+        candidate: &candidate,
+        prompt,
+        timeout_seconds: policy.timeout_seconds,
+    })
+    .map_err(|e| store::invalid(&e.to_string()))?;
+
+    let graph = parse_task_graph(&result.response, goal)?;
+    validate_graph(&graph, team, policy.max_calls)?;
+    Ok(graph)
 }
 
 fn dag_state_path(dir: &Path) -> std::path::PathBuf {
@@ -428,6 +694,29 @@ pub fn create_dag_run(
     inventory: &Inventory,
     concurrency: usize,
 ) -> io::Result<DagRunState> {
+    create_dag_run_with_graph(
+        registry,
+        layout,
+        project,
+        goal,
+        policy,
+        inventory,
+        concurrency,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn create_dag_run_with_graph(
+    registry: &Registry,
+    layout: &Layout,
+    project: &Project,
+    goal: &str,
+    policy: Policy,
+    inventory: &Inventory,
+    concurrency: usize,
+    explicit_graph: Option<TaskGraph>,
+) -> io::Result<DagRunState> {
     policy.validate_registry(registry)?;
     let context_digest = gateway::context_scope_digest(&project.domain, &project.signals);
     let team_proposal = if policy.mock {
@@ -469,7 +758,8 @@ pub fn create_dag_run(
         budget::ensure_campaign(layout, &policy.campaign_id, policy.max_calls, None)?;
         proposal
     };
-    let graph = plan_for_project(project, &team_proposal, goal, policy.max_calls);
+    let graph = explicit_graph
+        .unwrap_or_else(|| plan_for_project(project, &team_proposal, goal, policy.max_calls));
     validate_graph(&graph, &team_proposal, policy.max_calls)?;
 
     let id = store::unique_id();
@@ -585,6 +875,61 @@ pub fn resume_dag_run(
         &[],
         retry,
     )?;
+    Ok(state)
+}
+
+pub fn replan_dag_run(
+    layout: &Layout,
+    id: &str,
+    new_tasks: Vec<DagTaskSpec>,
+    team: &TeamProposal,
+) -> io::Result<DagRunState> {
+    if new_tasks.is_empty() {
+        return Err(store::invalid("replan requires at least one task"));
+    }
+    let dir = layout.run_dir(id, false)?;
+    let _lock = RunLock::acquire(&dir, false)?;
+    let mut state: DagRunState = store::read_json(&dag_state_path(&dir))?;
+    if state.canceled {
+        return Err(store::invalid("cannot replan canceled DAG run"));
+    }
+    if team.proposal_digest != state.team_digest {
+        return Err(store::invalid("replan team digest mismatch"));
+    }
+    if !state.policy.mock && !team::is_approved(layout, team) {
+        return Err(store::invalid(
+            "replan blocked: team approval missing or stale",
+        ));
+    }
+    let additional_budget: u32 = new_tasks.iter().map(|t| t.budget_calls).sum();
+    let remaining_budget = state.policy.max_calls.saturating_sub(state.calls_used);
+    if additional_budget > remaining_budget {
+        return Err(store::invalid("replan exceeds remaining run budget"));
+    }
+    let mut combined_specs: Vec<DagTaskSpec> = state.tasks.iter().map(|t| t.spec.clone()).collect();
+    combined_specs.extend(new_tasks.iter().cloned());
+    let combined_graph = TaskGraph {
+        schema_version: SCHEMA_VERSION,
+        goal: state.goal.clone(),
+        tasks: combined_specs,
+    };
+    // Validate full combined graph against team, bounds, cycles, depth, fan-out.
+    validate_graph(
+        &combined_graph,
+        team,
+        state.calls_used.saturating_add(remaining_budget),
+    )?;
+    for spec in new_tasks {
+        state.tasks.push(DagTaskState {
+            spec,
+            status: DagTaskStatus::Pending,
+            attempts: 0,
+            candidate: None,
+            evidence: None,
+            error: None,
+        });
+    }
+    save_dag(&dir, &mut state)?;
     Ok(state)
 }
 
@@ -957,7 +1302,115 @@ mod tests {
             tasks: many,
         };
         assert!(validate_graph(&big, &t, 6).is_err());
+
+        // Role mismatch rejected.
+        let mut mismatch = TaskGraph {
+            schema_version: SCHEMA_VERSION,
+            goal: "mismatch".into(),
+            tasks: vec![DagTaskSpec {
+                id: "t1".into(),
+                goal: "g".into(),
+                role_id: "developer".into(),
+                role: Role::Reviewer,
+                depends_on: vec![],
+                required_capabilities: vec!["code_generation".into()],
+                permission: Permission::ReadOnly,
+                expected_outputs: vec!["t1.md".into()],
+                acceptance_criteria: vec!["ok".into()],
+                verifier_ids: vec!["nonempty".into()],
+                deterministic_only: false,
+                risk: "low".into(),
+                timeout_seconds: 30,
+                max_retries: 0,
+                budget_calls: 1,
+            }],
+        };
+        assert!(validate_graph(&mismatch, &t, 6).is_err());
+
+        // Unknown verifier rejected.
+        mismatch.tasks[0].role = Role::Specialist;
+        mismatch.tasks[0].verifier_ids = vec!["arbitrary_shell".into()];
+        assert!(validate_graph(&mismatch, &t, 6).is_err());
+
+        // Permission escalation rejected.
+        mismatch.tasks[0].verifier_ids = vec!["nonempty".into()];
+        mismatch.tasks[0].permission = Permission::WorkspaceWrite;
+        assert!(validate_graph(&mismatch, &t, 6).is_err());
+
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn adaptive_planner_creates_distinct_topologies_and_bounded_replan_works() {
+        let sw_dir = temp_dir("topo-sw");
+        std::fs::write(sw_dir.join("Cargo.toml"), "[package]\nname=\"demo\"\n").unwrap();
+        let p_sw = project::inspect(&sw_dir, "Implement feature and unit tests", vec![]);
+        let t_sw = team::propose(&p_sw, None, 5);
+        let g_sw = plan_for_project(&p_sw, &t_sw, &p_sw.goal, 5);
+        validate_graph(&g_sw, &t_sw, 5).unwrap();
+        assert_eq!(g_sw.tasks.len(), 5);
+        assert!(g_sw.tasks.iter().any(|t| t.id == "join_verify"));
+
+        let ct_dir = temp_dir("topo-ct");
+        let p_ct = project::inspect(&ct_dir, "Draft a story chapter and verify facts", vec![]);
+        let t_ct = team::propose(&p_ct, None, 5);
+        let g_ct = plan_for_project(&p_ct, &t_ct, &p_ct.goal, 5);
+        validate_graph(&g_ct, &t_ct, 5).unwrap();
+        assert_eq!(g_ct.tasks.len(), 4);
+        assert!(g_ct.tasks.iter().any(|t| t.id == "fact_check"));
+
+        let rs_dir = temp_dir("topo-rs");
+        let p_rs = project::inspect(&rs_dir, "Research local caching trade-offs", vec![]);
+        let t_rs = team::propose(&p_rs, None, 5);
+        let g_rs = plan_for_project(&p_rs, &t_rs, &p_rs.goal, 5);
+        validate_graph(&g_rs, &t_rs, 5).unwrap();
+        assert_eq!(g_rs.tasks.len(), 4);
+        assert!(g_rs.tasks.iter().any(|t| t.id == "synthesize"));
+
+        // Bounded replan test: add 1 task within remaining budget, reject overflow.
+        let layout = Layout::open(&sw_dir).unwrap();
+        let registry = Registry::new(&[], &layout.project).unwrap();
+        let pol = Policy {
+            mock: true,
+            approved_providers: vec![],
+            native_review: false,
+            allow_manual: false,
+            max_calls: 5,
+            timeout_seconds: 30,
+            campaign_id: "default".into(),
+        };
+        let inv = Inventory {
+            schema_version: SCHEMA_VERSION,
+            scanned_at: 0,
+            providers: vec![],
+        };
+        let state = create_dag_run(&registry, &layout, &p_sw, &p_sw.goal, pol, &inv, 2).unwrap();
+        let extra = DagTaskSpec {
+            id: "followup".into(),
+            goal: "Follow-up".into(),
+            role_id: "developer".into(),
+            role: Role::Specialist,
+            depends_on: vec!["review".into()],
+            required_capabilities: vec!["code_generation".into()],
+            permission: Permission::ReadOnly,
+            expected_outputs: vec!["followup.md".into()],
+            acceptance_criteria: vec!["ok".into()],
+            verifier_ids: vec!["nonempty".into()],
+            deterministic_only: false,
+            risk: "low".into(),
+            timeout_seconds: 30,
+            max_retries: 0,
+            budget_calls: 1,
+        };
+        let replanned = replan_dag_run(&layout, &state.id, vec![extra.clone()], &t_sw).unwrap();
+        assert_eq!(replanned.tasks.len(), 6);
+        let mut too_much = extra;
+        too_much.id = "followup2".into();
+        assert!(replan_dag_run(&layout, &state.id, vec![too_much], &t_sw).is_err());
+
+        let _ = std::fs::remove_dir_all(sw_dir);
+        let _ = std::fs::remove_dir_all(ct_dir);
+        let _ = std::fs::remove_dir_all(rs_dir);
     }
 
     #[test]

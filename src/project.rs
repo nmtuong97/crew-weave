@@ -1,8 +1,22 @@
 //! Offline project discovery. Names and bounded structure, not secrets or arbitrary instructions.
 use crate::contracts::{Role, SCHEMA_VERSION};
+use crate::path_policy;
+use crate::store;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::Path;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CuratedContext {
+    pub project_name: String,
+    pub domain: String,
+    pub goal: String,
+    pub complexity: String,
+    pub signals: Vec<String>,
+    pub test_commands: Vec<String>,
+    pub manifest_excerpts: Vec<(String, String)>,
+    pub context_digest: String,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RoleSpec {
@@ -194,37 +208,19 @@ pub fn inspect(root: &Path, goal: &str, disabled: Vec<String>) -> Project {
             vec!["execution", "analysis"],
         ),
     };
-    let roles = vec![
-        RoleSpec {
-            role: Role::Architect,
-            specialization: "Design and escalation advisor".into(),
-            task_classes: vec!["architecture".into(), "escalation".into()],
-        },
-        RoleSpec {
-            role: Role::Manager,
-            specialization: "Planner and coordinator".into(),
-            task_classes: vec!["planning".into(), "integration".into()],
-        },
-        RoleSpec {
-            role: Role::Specialist,
-            specialization: specialist.into(),
-            task_classes: classes.into_iter().map(str::to_owned).collect(),
-        },
-        RoleSpec {
-            role: Role::Reviewer,
-            specialization: reviewer.into(),
-            task_classes: vec!["verification".into(), "review".into()],
-        },
-        RoleSpec {
-            role: Role::Assistant,
-            specialization: "Low-cost support and deterministic tools".into(),
-            task_classes: vec![
-                "inventory".into(),
-                "formatting".into(),
-                "summarization".into(),
-            ],
-        },
-    ];
+    let lower_goal = goal.to_ascii_lowercase();
+    let complexity = if lower_goal.split_whitespace().count() <= 6
+        && !lower_goal.contains("and")
+        && signals.len() <= 2
+    {
+        "simple".to_owned()
+    } else if signals.len() >= 10 || lower_goal.split_whitespace().count() >= 18 {
+        "multi_stage".to_owned()
+    } else {
+        "standard".to_owned()
+    };
+    let roles = roles_for_domain(domain, &complexity, specialist, reviewer, &classes);
+
     let test_commands = detect_test_commands(root, &signals);
     let artifact_types = match domain {
         "software" => vec!["source".into(), "tests".into(), "diff".into()],
@@ -240,17 +236,6 @@ pub fn inspect(root: &Path, goal: &str, disabled: Vec<String>) -> Project {
             "allowed-test-command".into(),
         ],
         _ => vec!["sha256-digest".into(), "diff".into()],
-    };
-    let lower_goal = goal.to_ascii_lowercase();
-    let complexity = if lower_goal.split_whitespace().count() <= 6
-        && !lower_goal.contains("and")
-        && signals.len() <= 2
-    {
-        "simple".to_owned()
-    } else if signals.len() >= 10 || lower_goal.split_whitespace().count() >= 18 {
-        "multi_stage".to_owned()
-    } else {
-        "standard".to_owned()
     };
 
     Project {
@@ -306,4 +291,143 @@ fn detect_test_commands(root: &Path, signals: &[String]) -> Vec<String> {
         cmds.push("pytest".to_owned());
     }
     cmds
+}
+
+fn roles_for_domain(
+    domain: &str,
+    complexity: &str,
+    specialist: &str,
+    reviewer: &str,
+    classes: &[&str],
+) -> Vec<RoleSpec> {
+    if complexity == "simple" && domain == "general" {
+        return vec![RoleSpec {
+            role: Role::Specialist,
+            specialization: "Focused single-agent deliverable".into(),
+            task_classes: vec!["execution".into(), "summarization".into()],
+        }];
+    }
+    match domain {
+        "software" => vec![
+            RoleSpec {
+                role: Role::Specialist,
+                specialization: specialist.into(),
+                task_classes: classes.iter().map(|s| (*s).to_owned()).collect(),
+            },
+            RoleSpec {
+                role: Role::Assistant,
+                specialization: "Deterministic test and build verifier".into(),
+                task_classes: vec!["testing".into(), "verification".into()],
+            },
+            RoleSpec {
+                role: Role::Reviewer,
+                specialization: reviewer.into(),
+                task_classes: vec!["review".into(), "verification".into()],
+            },
+        ],
+        "content" => vec![
+            RoleSpec {
+                role: Role::Specialist,
+                specialization: specialist.into(),
+                task_classes: classes.iter().map(|s| (*s).to_owned()).collect(),
+            },
+            RoleSpec {
+                role: Role::Reviewer,
+                specialization: reviewer.into(),
+                task_classes: vec!["fact_checking".into(), "review".into()],
+            },
+            RoleSpec {
+                role: Role::Manager,
+                specialization: "Editorial coordinator".into(),
+                task_classes: vec!["planning".into(), "editing".into()],
+            },
+        ],
+        "research" | "data" => vec![
+            RoleSpec {
+                role: Role::Specialist,
+                specialization: specialist.into(),
+                task_classes: classes.iter().map(|s| (*s).to_owned()).collect(),
+            },
+            RoleSpec {
+                role: Role::Reviewer,
+                specialization: reviewer.into(),
+                task_classes: vec!["review".into(), "verification".into()],
+            },
+        ],
+        _ => vec![
+            RoleSpec {
+                role: Role::Manager,
+                specialization: "Task planner".into(),
+                task_classes: vec!["planning".into()],
+            },
+            RoleSpec {
+                role: Role::Specialist,
+                specialization: specialist.into(),
+                task_classes: classes.iter().map(|s| (*s).to_owned()).collect(),
+            },
+            RoleSpec {
+                role: Role::Reviewer,
+                specialization: reviewer.into(),
+                task_classes: vec!["review".into()],
+            },
+        ],
+    }
+}
+
+fn is_sensitive_filename(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    lower.starts_with(".env")
+        || lower.contains("secret")
+        || lower.contains("token")
+        || lower.contains("credential")
+        || lower.ends_with(".key")
+        || lower.ends_with(".pem")
+        || lower.ends_with(".pfx")
+}
+
+pub fn curate_context(root: &Path, project: &Project) -> CuratedContext {
+    let mut excerpts = Vec::new();
+    let mut total_bytes = 0usize;
+    let candidates = [
+        "Cargo.toml",
+        "package.json",
+        "pyproject.toml",
+        "README.md",
+        "AGENTS.md",
+    ];
+    for name in candidates {
+        if is_sensitive_filename(name) || total_bytes >= 12 * 1024 {
+            continue;
+        }
+        let Ok(rel) = path_policy::validate_rel_path(name) else {
+            continue;
+        };
+        if path_policy::verify_containment(root, &rel).is_err() {
+            continue;
+        }
+        if let Some(text) = read_bounded_manifest(&root.join(&rel)) {
+            let take = text.chars().take(2048).collect::<String>();
+            total_bytes += take.len();
+            excerpts.push((name.to_owned(), take));
+        }
+    }
+    let payload = serde_json::json!({
+        "project_name": project.name,
+        "domain": project.domain,
+        "goal": project.goal,
+        "signals": project.signals,
+        "test_commands": project.test_commands,
+        "excerpts": excerpts,
+    });
+    let context_digest = store::digest(&serde_json::to_vec(&payload).unwrap_or_default());
+    CuratedContext {
+        project_name: project.name.clone(),
+        domain: project.domain.clone(),
+        goal: project.goal.clone(),
+        complexity: project.complexity.clone(),
+        signals: project.signals.iter().take(40).cloned().collect(),
+        test_commands: project.test_commands.clone(),
+        manifest_excerpts: excerpts,
+        context_digest,
+    }
 }

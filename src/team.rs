@@ -1,7 +1,11 @@
 //! Intelligent Team Builder: versioned proposals, validation, diffing, and digest-bound approval.
-use crate::contracts::{Permission, Role, SCHEMA_VERSION};
+use crate::adapters::Registry;
+use crate::contracts::{Inventory, Permission, Role, SCHEMA_VERSION};
 use crate::discovery;
-use crate::project::Project;
+use crate::gateway::{self, GatewayRequest};
+use crate::project::{CuratedContext, Project};
+use crate::router;
+use crate::runtime::Policy;
 use crate::store::{self, Layout};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -439,6 +443,184 @@ pub fn diff_summary(previous: Option<&TeamProposal>, current: &TeamProposal) -> 
     changes
 }
 
+#[derive(Deserialize)]
+struct RawAiTeamProposal {
+    #[serde(default)]
+    domain: String,
+    roles: Vec<TeamRole>,
+    #[serde(default)]
+    uncertainty: Vec<String>,
+}
+
+pub fn parse_ai_proposal(
+    raw_json: &str,
+    project: &Project,
+    goal: &str,
+    budget_calls: u32,
+    provenance: &str,
+) -> io::Result<TeamProposal> {
+    let trimmed = raw_json.trim();
+    let json_slice = if let Some(start) = trimmed.find('{') {
+        if let Some(end) = trimmed.rfind('}') {
+            &trimmed[start..=end]
+        } else {
+            trimmed
+        }
+    } else {
+        trimmed
+    };
+    let raw: RawAiTeamProposal = serde_json::from_str(json_slice)
+        .map_err(|e| store::invalid(&format!("malformed AI team proposal JSON: {e}")))?;
+    let domain = if raw.domain.trim().is_empty() {
+        project.domain.clone()
+    } else {
+        raw.domain
+    };
+    let proposal_digest = compute_digest(&project.name, &domain, goal, &raw.roles, budget_calls);
+    let proposal = TeamProposal {
+        schema_version: SCHEMA_VERSION,
+        project_name: project.name.clone(),
+        domain,
+        goal: goal.to_owned(),
+        roles: raw.roles,
+        provenance: provenance.to_owned(),
+        uncertainty: raw.uncertainty,
+        budget_calls,
+        proposal_digest,
+    };
+    validate(&proposal)?;
+    Ok(proposal)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn design_with_ai(
+    registry: &Registry,
+    layout: &Layout,
+    project: &Project,
+    context: &CuratedContext,
+    goal: &str,
+    policy: &Policy,
+    inventory: &Inventory,
+) -> io::Result<TeamProposal> {
+    policy.validate_registry(registry)?;
+    let designer_team = TeamProposal {
+        schema_version: SCHEMA_VERSION,
+        project_name: project.name.clone(),
+        domain: project.domain.clone(),
+        goal: format!("Design team for: {goal}"),
+        roles: vec![TeamRole {
+            id: "team_designer".into(),
+            responsibility: Role::Architect,
+            specialization: "Project-specific team designer".into(),
+            task_classes: vec!["architecture".into(), "planning".into()],
+            required_capabilities: vec!["planning".into()],
+            permission: Permission::ReadOnly,
+            acceptance_rubric: vec!["Valid structured TeamProposal JSON".into()],
+        }],
+        provenance: "designer_bootstrap".into(),
+        uncertainty: vec![],
+        budget_calls: policy.max_calls,
+        proposal_digest: String::new(),
+    };
+    let mut designer_team = designer_team;
+    designer_team.proposal_digest = compute_digest(
+        &designer_team.project_name,
+        &designer_team.domain,
+        &designer_team.goal,
+        &designer_team.roles,
+        designer_team.budget_calls,
+    );
+
+    let candidate = if policy.mock {
+        router::Candidate {
+            provider: "mock".into(),
+            model: "mock-v1".into(),
+            effort: None,
+            permission: Permission::ReadOnly,
+            score: 100,
+            rationale: "mock team designer".into(),
+            manual: false,
+        }
+    } else {
+        router::rank(
+            inventory,
+            Role::Architect,
+            &policy.approved_providers,
+            &project.disabled_providers,
+            Permission::ReadOnly,
+            policy.native_review,
+            policy.allow_manual,
+            None,
+        )
+        .into_iter()
+        .next()
+        .ok_or_else(|| store::invalid("no eligible provider for AI team designer"))?
+    };
+
+    let run_id = format!("design-{}", store::unique_id());
+    layout.run_dir(&run_id, true)?;
+    let ctx_json = serde_json::to_string_pretty(context).unwrap_or_default();
+    let prompt = format!(
+        "Design a minimal project-specific TeamProposal JSON for goal: {goal}\nCurated context:\n{ctx_json}\nReturn JSON with fields: domain, roles (id, responsibility, specialization, task_classes, required_capabilities, permission, acceptance_rubric), uncertainty."
+    );
+
+    if !policy.mock {
+        // Explicit consent for the 1-call design step; caller must have verified --yes.
+        save_proposal(layout, &designer_team)?;
+        approve(layout, &designer_team, "explicit team-design consent")?;
+        let scope = execution_scope_digest(
+            &designer_team.goal,
+            &designer_team.proposal_digest,
+            &policy.approved_providers,
+            policy.native_review,
+            policy.allow_manual,
+            policy.timeout_seconds,
+            &policy.campaign_id,
+            policy.max_calls,
+            &context.context_digest,
+        );
+        approve_execution(
+            layout,
+            &scope,
+            &designer_team.proposal_digest,
+            &policy.campaign_id,
+            "explicit team-design consent",
+        )?;
+    }
+
+    let result = gateway::execute_inference(GatewayRequest {
+        registry,
+        layout,
+        run_id: &run_id,
+        task_id: "team_design",
+        attempt: 1,
+        role: Role::Architect,
+        required_capabilities: &["planning".into()],
+        goal: &designer_team.goal,
+        context_scope_digest: &context.context_digest,
+        team: &designer_team,
+        policy,
+        inventory,
+        disabled_providers: &project.disabled_providers,
+        candidate: &candidate,
+        prompt,
+        timeout_seconds: policy.timeout_seconds,
+    })
+    .map_err(|e| store::invalid(&e.to_string()))?;
+
+    let provenance = format!("ai_designed:{}:{}", result.provider, result.model);
+    let designed = parse_ai_proposal(
+        &result.response,
+        project,
+        goal,
+        policy.max_calls,
+        &provenance,
+    )?;
+    // Save unapproved proposal so user must explicitly approve it before live execution.
+    save_proposal(layout, &designed)?;
+    Ok(designed)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -529,6 +711,18 @@ mod tests {
         // Material goal change invalidates prior approval.
         let t_changed = propose(&p, Some("Different goal"), 3);
         assert!(!is_approved(&layout, &t_changed));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn parses_and_validates_ai_team_proposal() {
+        let dir = temp_dir("ai-prop");
+        let p = project::inspect(&dir, "Build CLI", vec![]);
+        let json = r#"{"domain":"software","roles":[{"id":"builder","responsibility":"specialist","specialization":"Rust dev","task_classes":["implementation"],"required_capabilities":["code_generation"],"permission":"read_only","acceptance_rubric":["compiles"]}],"uncertainty":["no tests yet"]}"#;
+        let prop = parse_ai_proposal(json, &p, "Build CLI", 4, "ai_designed:mock:mock-v1").unwrap();
+        validate(&prop).unwrap();
+        assert_eq!(prop.roles[0].id, "builder");
+        assert!(parse_ai_proposal("not json", &p, "Build CLI", 4, "ai").is_err());
         let _ = std::fs::remove_dir_all(dir);
     }
 }

@@ -9,8 +9,8 @@ Master GOAL: [WINDOWS_PRODUCT_COMPLETION_GOAL.md](WINDOWS_PRODUCT_COMPLETION_GOA
 | WS | Name | Priority | Status | Commit | Notes |
 | --- | --- | --- | --- | --- | --- |
 | 01 | Unified Execution Gateway | P0 | DONE | `0058227` | Gateway, campaign budget, approval gates, provider safety |
-| 02 | Workspace Transaction Safety | P0 | DONE | pending-commit | Windows path policy, provenance, transactional promotion & rollback |
-| 03 | Intelligent Team Builder & Adaptive Planner | P1 | PENDING | — | Curated context, AI team designer, adaptive DAG, bounded replan |
+| 02 | Workspace Transaction Safety | P0 | DONE | `1ccbcd6` | Windows path policy, provenance, transactional promotion & rollback |
+| 03 | Intelligent Team Builder & Adaptive Planner | P1 | DONE | pending-commit | Curated context, AI team designer, adaptive DAG, bounded replan |
 | 04 | Real Artifact Pipeline & Quality Gates | P1 | PENDING | — | Typed verifiers, staging build/test, structured review verdicts |
 | 05 | Durable Runtime & Windows Process Safety | P1 | PENDING | — | State validation, ledger, queue locking, Win32 Job Objects |
 | 06 | Performance Learning & Qoder Hardening | P1/P2 | PENDING | — | Journal integration, real eval suite, Qoder parser hardening |
@@ -22,12 +22,12 @@ Master GOAL: [WINDOWS_PRODUCT_COMPLETION_GOAL.md](WINDOWS_PRODUCT_COMPLETION_GOA
 | --- | --- | --- | --- | --- |
 | P0-01 | Campaign budget disconnected from runtime/DAG | FIXED | `0058227` | `src/gateway.rs` + `src/budget.rs` atomic reserve/transition/mark_interrupted |
 | P0-02 | Team approval not enforced on live runs | FIXED | `0058227` | Separate `TeamApproval` & `ExecutionApproval` enforced in `runtime`/`dag`/`gateway` |
-| P0-03 | Windows path policy fragmented / lacks reparse-point check | FIXED | pending-commit | Unified `src/path_policy.rs` with junction/reparse-point & containment checks |
-| P0-04 | Promotion bypasses provenance / allows `None` digest | FIXED | pending-commit | Required `--digest`, `PromotionApproval`, `verify_run_provenance`, `verify_run_accepted` |
-| P0-05 | Non-transactional promotion & unsafe rollback | FIXED | pending-commit | `PromotionJournal`, `recover_promotion`, post-promotion user-edit conflict guard |
+| P0-03 | Windows path policy fragmented / lacks reparse-point check | FIXED | `1ccbcd6` | Unified `src/path_policy.rs` with junction/reparse-point & containment checks |
+| P0-04 | Promotion bypasses provenance / allows `None` digest | FIXED | `1ccbcd6` | Required `--digest`, `PromotionApproval`, `verify_run_provenance`, `verify_run_accepted` |
+| P0-05 | Non-transactional promotion & unsafe rollback | FIXED | `1ccbcd6` | `PromotionJournal`, `recover_promotion`, post-promotion user-edit conflict guard |
 | P0-06 | (Reserved) | — | — | |
-| P1-01 | Team builder lacks curated context / AI designer / unified SSOT | PENDING | — | |
-| P1-02 | Fixed 1/2/5-node DAG instead of adaptive planner | PENDING | — | |
+| P1-01 | Team builder lacks curated context / AI designer / unified SSOT | FIXED | pending-commit | `CuratedContext`, unified `roles_for_domain`, `team::design_with_ai`, `recommend_for_team` |
+| P1-02 | Fixed 1/2/5-node DAG instead of adaptive planner | FIXED | pending-commit | Distinct topologies, strict `validate_graph`, `plan_with_gateway`, `replan_dag_run` |
 | P1-03 | DAG bypasses legacy provider safety checks & workspace isolation | FIXED | `0058227` | Unified `gateway::execute_inference` with isolated per-task temp workspaces |
 | P1-04 | End-to-end artifact pipeline disconnected | PENDING | — | |
 | P1-05 | Journal & measured routing disconnected; hardcoded `eval_mock_suite` | PENDING | — | |
