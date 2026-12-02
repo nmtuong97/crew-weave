@@ -8,7 +8,7 @@ Baseline verified commit: `18a698d85078d3aa20b8961d7e15d5a6159c2d054589f33d9767a
 | Phase | Deliverable | Status | Commit | Notes / Next Action |
 | --- | --- | --- | --- | --- |
 | 00 | Preserve & harden Windows baseline | PASS | Phase 00 | Hardened `qoder.rs` envelope parser, `AgentResult` usage provenance, and docs reconciliation; Gate 00 passed |
-| 01 | Intelligent Team Builder | PENDING | — | Implement richer project inspection, `src/team.rs`, digest-bound approval, `team` CLI |
+| 01 | Intelligent Team Builder | PASS | Phase 01 | Implemented manifest inspection in `project.rs`, `src/team.rs` (versioned proposals, validation, diff, digest-bound approval), and `team` CLI subcommands; Gate 01 passed |
 | 02 | Adaptive Task DAG & Scheduler | PENDING | — | Implement `src/dag.rs`, validator, bounded scheduler, `run --dag` / `inspect` / `cancel` |
 | 03 | Real Workspace Execution & Promotion | PENDING | — | Implement `src/workspace.rs`, Windows path guard, staging, typed verifiers, `promote` / `rollback` |
 | 04 | Evidence-Based Quality & Routing | PENDING | — | Implement `src/journal.rs`, evidence-weighted `router.rs`, `metrics` / `eval --mock` |

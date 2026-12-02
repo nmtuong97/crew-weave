@@ -1,4 +1,6 @@
-use crewweave::{adapters::Registry, contracts::*, discovery, project, router, runtime, store};
+use crewweave::{
+    adapters::Registry, contracts::*, discovery, project, router, runtime, store, team,
+};
 use serde::Serialize;
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -12,6 +14,7 @@ Usage:
   crewweave models
   crewweave diagnose PROVIDER OUTPUT_FILE
   crewweave recommend [--goal "..."]
+  crewweave team show|validate|approve|refresh [--goal "..."] [--max-calls N] [--yes]
   crewweave providers list|enable|disable [provider]
   crewweave run --goal "..." [--mock]
   crewweave run --goal "..." --live codex,qoder --max-calls 3
@@ -378,6 +381,47 @@ fn execute(args: &[String]) -> AppResult<bool> {
                 &project,
                 &existing_inventory(&registry, &layout, &project)?,
             ))?;
+        }
+        ["team", action @ ("show" | "validate" | "approve" | "refresh")] => {
+            let budget = options.max_calls.unwrap_or(3).clamp(1, 12);
+            let existing = team::load_proposal(&layout).ok();
+            let proposal = match *action {
+                "show" | "validate" | "approve" if existing.is_some() && options.goal.is_none() => {
+                    existing.clone().unwrap()
+                }
+                _ => {
+                    let goal = options.goal.clone().unwrap_or_else(|| project.goal.clone());
+                    project = project::inspect(
+                        &layout.project,
+                        &goal,
+                        project.disabled_providers.clone(),
+                    );
+                    let proposal = team::propose(&project, Some(&goal), budget);
+                    if *action == "refresh" {
+                        team::save_proposal(&layout, &proposal)?;
+                    }
+                    proposal
+                }
+            };
+            if *action == "validate" {
+                team::validate(&proposal)?;
+            } else if *action == "approve" {
+                if !options.yes {
+                    return Err(store::invalid("team approve requires explicit --yes").into());
+                }
+                team::save_proposal(&layout, &proposal)?;
+                let approval = team::approve(&layout, &proposal, "explicit local human approval")?;
+                emit(&serde_json::json!({
+                    "proposal": proposal,
+                    "approval": approval,
+                }))?;
+                return Ok(true);
+            }
+            emit(&serde_json::json!({
+                "proposal": proposal,
+                "approved": team::is_approved(&layout, &proposal),
+                "diff": team::diff_summary(existing.as_ref(), &proposal),
+            }))?;
         }
         ["providers", action @ ("enable" | "disable"), provider] => {
             if registry.by_id(provider).is_none() {

@@ -22,6 +22,14 @@ pub struct Project {
     pub scan_truncated: bool,
     pub roles: Vec<RoleSpec>,
     pub disabled_providers: Vec<String>,
+    #[serde(default)]
+    pub test_commands: Vec<String>,
+    #[serde(default)]
+    pub artifact_types: Vec<String>,
+    #[serde(default)]
+    pub deterministic_ops: Vec<String>,
+    #[serde(default)]
+    pub complexity: String,
 }
 
 const SKIP: &[&str] = &[
@@ -216,6 +224,34 @@ pub fn inspect(root: &Path, goal: &str, disabled: Vec<String>) -> Project {
             ],
         },
     ];
+    let test_commands = detect_test_commands(root, &signals);
+    let artifact_types = match domain {
+        "software" => vec!["source".into(), "tests".into(), "diff".into()],
+        "content" => vec!["markdown".into(), "editorial".into()],
+        "research" => vec!["report".into(), "evidence".into()],
+        "data" => vec!["analysis".into(), "metrics".into()],
+        _ => vec!["report".into()],
+    };
+    let deterministic_ops = match domain {
+        "software" => vec![
+            "sha256-digest".into(),
+            "diff".into(),
+            "allowed-test-command".into(),
+        ],
+        _ => vec!["sha256-digest".into(), "diff".into()],
+    };
+    let lower_goal = goal.to_ascii_lowercase();
+    let complexity = if lower_goal.split_whitespace().count() <= 6
+        && !lower_goal.contains("and")
+        && signals.len() <= 2
+    {
+        "simple".to_owned()
+    } else if signals.len() >= 10 || lower_goal.split_whitespace().count() >= 18 {
+        "multi_stage".to_owned()
+    } else {
+        "standard".to_owned()
+    };
+
     Project {
         schema_version: SCHEMA_VERSION,
         name: root
@@ -230,5 +266,43 @@ pub fn inspect(root: &Path, goal: &str, disabled: Vec<String>) -> Project {
         scan_truncated: truncated,
         roles,
         disabled_providers: disabled,
+        test_commands,
+        artifact_types,
+        deterministic_ops,
+        complexity,
     }
+}
+
+fn read_bounded_manifest(path: &Path) -> Option<String> {
+    let meta = fs::symlink_metadata(path).ok()?;
+    if !meta.is_file() || meta.file_type().is_symlink() || meta.len() > 64 * 1024 {
+        return None;
+    }
+    let bytes = fs::read(path).ok()?;
+    let slice = &bytes[..bytes.len().min(8192)];
+    Some(String::from_utf8_lossy(slice).into_owned())
+}
+
+fn detect_test_commands(root: &Path, signals: &[String]) -> Vec<String> {
+    let mut cmds = Vec::new();
+    if signals.iter().any(|s| s.eq_ignore_ascii_case("Cargo.toml")) {
+        cmds.push("cargo test".to_owned());
+    }
+    if signals
+        .iter()
+        .any(|s| s.eq_ignore_ascii_case("package.json"))
+    {
+        if let Some(pkg) = read_bounded_manifest(&root.join("package.json")) {
+            if pkg.contains("\"test\"") {
+                cmds.push("npm test".to_owned());
+            }
+        }
+    }
+    if signals
+        .iter()
+        .any(|s| s.eq_ignore_ascii_case("pyproject.toml"))
+    {
+        cmds.push("pytest".to_owned());
+    }
+    cmds
 }
