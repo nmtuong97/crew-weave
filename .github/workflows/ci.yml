@@ -17,19 +17,42 @@ jobs:
         os: [ubuntu-latest, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Checkout exact PR head or push ref
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
+          ref: ${{ github.event.pull_request.head.ref || github.ref }}
+          persist-credentials: false
+      - name: Verify checked-out revision
+        shell: bash
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
       - name: Install Rust components
         run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy
       - name: Generate candidate lockfile
+        id: generate_lock
         run: cargo +stable generate-lockfile
       - name: Test
         run: cargo +stable test --locked --all-targets
       - name: Lint
-        if: always()
+        if: success() || failure() && steps.generate_lock.outcome == 'success'
         run: cargo +stable clippy --locked --all-targets -- -D warnings
       - name: Format
-        if: always()
+        if: success() || failure() && steps.generate_lock.outcome == 'success'
         run: cargo +stable fmt --all -- --check
+      - name: Capture lockfile and formatting patch for review
+        if: always() && matrix.os == 'ubuntu-latest' && steps.generate_lock.outcome == 'success'
+        shell: bash
+        run: |
+          cargo +stable fmt --all
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          files = [Path("Cargo.lock"), *Path("src").rglob("*.rs"), *Path("tests").rglob("*.rs")]
+          for path in files:
+              print("CREWWEAVE_GENERATED " + json.dumps({"path": str(path), "content": path.read_text(encoding="utf-8")}, ensure_ascii=True))
+          PY
       - name: Upload candidate lockfile
         if: always() && matrix.os == 'ubuntu-latest'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

@@ -2,6 +2,10 @@
 
 Status: source implemented; evidence pending. Do not label any test as passed before observing its output. The authoring environment did not have a Rust toolchain or network access for Git clone and did not have authenticated provider CLIs. GitHub CI and local validation are required.
 
+## CI evidence (first attempt)
+
+[Run 46805945557](https://github.com/nmtuong97/crew-weave/actions/runs/46805945557) failed on all three operating systems before compilation: checkout attempted a missing synthetic PR merge ref ("couldn't find remote ref"). Subsequent lint and formatting failures were caused by the absent checkout, not observed Rust compilation errors. The workflow now checks out the PR head branch and verifies its exact event SHA before running tests. Do not treat this as a passing test.
+
 ## Build gate (macOS, Windows, Linux)
 
 ~~~sh
