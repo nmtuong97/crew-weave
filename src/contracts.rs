@@ -164,8 +164,6 @@ pub trait AgentAdapter: Send + Sync {
     fn manual_by_default(&self) -> bool {
         false
     }
-    fn list_models(&self, exe: &Executable, cwd: &std::path::Path)
-        -> AgentOutcome<Vec<Model>>;
-    fn execute(&self, exe: &Executable, request: &AgentRequest)
-        -> AgentOutcome<AgentResult>;
+    fn list_models(&self, exe: &Executable, cwd: &std::path::Path) -> AgentOutcome<Vec<Model>>;
+    fn execute(&self, exe: &Executable, request: &AgentRequest) -> AgentOutcome<AgentResult>;
 }

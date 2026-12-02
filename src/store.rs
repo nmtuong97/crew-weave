@@ -11,8 +11,15 @@ static COUNTER: AtomicU64 = AtomicU64::new(0);
 pub const MAX_STATE_BYTES: u64 = 16 * 1024 * 1024;
 
 pub fn unique_id() -> String {
-    let time = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos();
-    format!("{time:x}-{:x}-{:x}", std::process::id(), COUNTER.fetch_add(1, Ordering::Relaxed))
+    let time = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    format!(
+        "{time:x}-{:x}-{:x}",
+        std::process::id(),
+        COUNTER.fetch_add(1, Ordering::Relaxed)
+    )
 }
 
 pub fn invalid(message: &str) -> io::Error {
@@ -57,7 +64,10 @@ pub fn write(path: &Path, data: &[u8]) -> io::Result<()> {
     let parent = path.parent().ok_or_else(|| invalid("missing parent"))?;
     let temp = parent.join(format!(".tmp-{}", unique_id()));
     let result = (|| {
-        let mut file = OpenOptions::new().write(true).create_new(true).open(&temp)?;
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temp)?;
         file.write_all(data)?;
         file.sync_all()?;
         drop(file);
@@ -105,20 +115,34 @@ impl Layout {
         if !ignore.exists() {
             write(&ignore, b"/local/\n/runs/\n")?;
         }
-        Ok(Self { project, base, local, runs })
+        Ok(Self {
+            project,
+            base,
+            local,
+            runs,
+        })
     }
 
-    pub fn config(&self) -> PathBuf { self.base.join("project.json") }
-    pub fn inventory(&self) -> PathBuf { self.local.join("inventory.json") }
+    pub fn config(&self) -> PathBuf {
+        self.base.join("project.json")
+    }
+    pub fn inventory(&self) -> PathBuf {
+        self.local.join("inventory.json")
+    }
 
     pub fn run_dir(&self, id: &str, create: bool) -> io::Result<PathBuf> {
-        if id.is_empty() || id.len() > 100 || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+        if id.is_empty()
+            || id.len() > 100
+            || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+        {
             return Err(invalid("invalid run ID"));
         }
         let path = self.runs.join(id);
         if create {
             fs::create_dir(&path)?;
-        } else if !fs::symlink_metadata(&path)?.is_dir() || fs::symlink_metadata(&path)?.file_type().is_symlink() {
+        } else if !fs::symlink_metadata(&path)?.is_dir()
+            || fs::symlink_metadata(&path)?.file_type().is_symlink()
+        {
             return Err(invalid("invalid run directory"));
         }
         Ok(path)
@@ -135,7 +159,10 @@ impl RunLock {
             // Only a human who has confirmed no runner is active may request recovery.
             fs::remove_file(&path)?;
         }
-        let mut file = OpenOptions::new().write(true).create_new(true).open(&path)?;
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)?;
         writeln!(file, "{}", std::process::id())?;
         Ok(Self(path))
     }

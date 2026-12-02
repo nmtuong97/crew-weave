@@ -32,19 +32,20 @@ pub fn valid_model_id(id: &str) -> bool {
 
 fn tier(id: &str) -> Tier {
     let id = id.to_ascii_lowercase();
+    let tokens: Vec<&str> = id.split(|c: char| !c.is_ascii_alphanumeric()).collect();
     if ["luna", "flash", "haiku", "efficient", "mini", "lite"]
         .iter()
-        .any(|part| id.contains(part))
+        .any(|part| tokens.contains(part))
     {
         Tier::Economy
     } else if ["astra", "opus", "neon", "ultimate", "expert", "xhigh"]
         .iter()
-        .any(|part| id.contains(part))
+        .any(|part| tokens.contains(part))
     {
         Tier::Expert
     } else if ["sol", "pro", "sonnet", "performance", "carbon"]
         .iter()
-        .any(|part| id.contains(part))
+        .any(|part| tokens.contains(part))
     {
         Tier::Balanced
     } else {
@@ -83,11 +84,7 @@ fn checked(output: process::Output) -> AgentOutcome<process::Output> {
     }
 }
 
-fn list_command(
-    exe: &Executable,
-    cwd: &Path,
-    args: &[&str],
-) -> AgentOutcome<String> {
+fn list_command(exe: &Executable, cwd: &Path, args: &[&str]) -> AgentOutcome<String> {
     let args: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
     checked(process::run(
         &exe.path,
@@ -130,7 +127,9 @@ fn json_models(value: &Value, source: &str) -> Vec<Model> {
                     item.as_str()
                         .or_else(|| item.get("reasoningEffort").and_then(Value::as_str))
                 })
-                .filter(|effort| ["low", "medium", "high", "xhigh", "max", "minimal", "none"].contains(effort))
+                .filter(|effort| {
+                    ["low", "medium", "high", "xhigh", "max", "minimal", "none"].contains(effort)
+                })
                 .map(str::to_owned)
                 .collect();
             model(id, label, efforts, source)
@@ -148,10 +147,7 @@ fn nonempty_models(mut models: Vec<Model>) -> AgentOutcome<Vec<Model>> {
     }
 }
 
-fn validate_request(
-    adapter: &dyn AgentAdapter,
-    request: &AgentRequest,
-) -> AgentOutcome<()> {
+fn validate_request(adapter: &dyn AgentAdapter, request: &AgentRequest) -> AgentOutcome<()> {
     if request.schema_version != SCHEMA_VERSION
         || !valid_model_id(&request.model)
         || request.timeout_seconds == 0
@@ -159,7 +155,10 @@ fn validate_request(
         || request.prompt.len() > 512 * 1024
         || request.prompt.trim().is_empty()
     {
-        return Err(AgentError::new(ErrorKind::InvalidOutput, "invalid agent request"));
+        return Err(AgentError::new(
+            ErrorKind::InvalidOutput,
+            "invalid agent request",
+        ));
     }
     if !adapter.permissions().contains(&request.permission) {
         return Err(AgentError::new(
@@ -169,7 +168,10 @@ fn validate_request(
     }
     if let Some(effort) = request.effort.as_deref() {
         if !["low", "medium", "high", "xhigh", "max", "minimal", "none"].contains(&effort) {
-            return Err(AgentError::new(ErrorKind::InvalidOutput, "invalid reasoning effort"));
+            return Err(AgentError::new(
+                ErrorKind::InvalidOutput,
+                "invalid reasoning effort",
+            ));
         }
     }
     Ok(())
@@ -229,7 +231,11 @@ impl AgentAdapter for Mock {
         if request.model != "mock-v1" {
             return Err(invalid_output());
         }
-        let text = format!("MOCK_EVIDENCE_V1\nrole={}\ntask={}\n", request.role.name(), request.task_id);
+        let text = format!(
+            "MOCK_EVIDENCE_V1\nrole={}\ntask={}\n",
+            request.role.name(),
+            request.task_id
+        );
         make_result(self.id(), request, &text, 0)
     }
 }
@@ -247,11 +253,14 @@ mod tests {
 
     #[test]
     fn catalog_does_not_invent_quota() {
-        let models = json_models(&serde_json::json!({"data":[
-            {"id":"model-a","hidden":false},
-            {"id":"model-b","available":false},
-            {"id":"--invalid"}
-        ]}), "fixture");
+        let models = json_models(
+            &serde_json::json!({"data":[
+                {"id":"model-a","hidden":false},
+                {"id":"model-b","available":false},
+                {"id":"--invalid"}
+            ]}),
+            "fixture",
+        );
         assert_eq!(models.len(), 1);
         assert_eq!(models[0].quota_remaining, None);
         assert_eq!(models[0].credit_multiplier, None);

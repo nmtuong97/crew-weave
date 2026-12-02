@@ -59,14 +59,19 @@ pub fn rank(
             || disabled.contains(&provider.id)
             || (!allowed.is_empty() && !allowed.contains(&provider.id))
             || (provider.manual_by_default && !allow_manual)
-            || !provider.verified_at.is_some_and(|time| discovery::now().saturating_sub(time) <= MAX_CATALOG_AGE)
+            || !provider
+                .verified_at
+                .is_some_and(|time| discovery::now().saturating_sub(time) <= MAX_CATALOG_AGE)
         {
             continue;
         }
         let actual_permission = if provider.permissions.contains(&permission) {
             permission
-        } else if permission == Permission::ReadOnly && native_review
-            && provider.permissions.contains(&Permission::ProviderNativeReview)
+        } else if permission == Permission::ReadOnly
+            && native_review
+            && provider
+                .permissions
+                .contains(&Permission::ProviderNativeReview)
         {
             Permission::ProviderNativeReview
         } else {
@@ -81,10 +86,18 @@ pub fn rank(
                 Role::Manager | Role::Specialist => &["medium", "high", "low"],
                 Role::Assistant => &["low", "minimal", "medium"],
             };
-            let effort = effort_preference.iter().find(|effort| model.efforts.iter().any(|item| item == **effort))
+            let effort = effort_preference
+                .iter()
+                .find(|effort| model.efforts.iter().any(|item| item == **effort))
                 .map(|value| (*value).to_owned());
-            let independence_penalty = if avoid.is_some_and(|(p, m)| p == provider.id && m == model.id) { 35 } else { 0 };
-            let score = tier_score(role, model.tier) - independence_penalty
+            let independence_penalty =
+                if avoid.is_some_and(|(p, m)| p == provider.id && m == model.id) {
+                    35
+                } else {
+                    0
+                };
+            let score = tier_score(role, model.tier)
+                - independence_penalty
                 - if provider.manual_by_default { 5 } else { 0 };
             ranked.push(Candidate {
                 provider: provider.id.clone(), model: model.id.clone(), effort,
@@ -96,8 +109,12 @@ pub fn rank(
             });
         }
     }
-    ranked.sort_by(|a, b| b.score.cmp(&a.score).then_with(|| a.provider.cmp(&b.provider))
-        .then_with(|| a.model.cmp(&b.model)));
+    ranked.sort_by(|a, b| {
+        b.score
+            .cmp(&a.score)
+            .then_with(|| a.provider.cmp(&b.provider))
+            .then_with(|| a.model.cmp(&b.model))
+    });
     ranked
 }
 
@@ -128,35 +145,100 @@ mod tests {
 
     fn provider(id: &str, tier: Tier, manual: bool, status: DiscoveryStatus) -> Provider {
         Provider {
-            id: id.into(), executable: Executable { path: PathBuf::from(id), bytes: 1, modified_ns: 0 },
-            status, version: Some("test".into()), models: vec![Model {
-                id: format!("{id}-model"), display_name: id.into(), efforts: vec!["medium".into()],
-                tier, tier_source: "test".into(), source: "fixture".into(), quota_remaining: None, credit_multiplier: None,
-            }], permissions: vec![Permission::ReadOnly], manual_by_default: manual, error: None,
+            id: id.into(),
+            executable: Executable {
+                path: PathBuf::from(id),
+                bytes: 1,
+                modified_ns: 0,
+            },
+            status,
+            version: Some("test".into()),
+            models: vec![Model {
+                id: format!("{id}-model"),
+                display_name: id.into(),
+                efforts: vec!["medium".into()],
+                tier,
+                tier_source: "test".into(),
+                source: "fixture".into(),
+                quota_remaining: None,
+                credit_multiplier: None,
+            }],
+            permissions: vec![Permission::ReadOnly],
+            manual_by_default: manual,
+            error: None,
             verified_at: Some(discovery::now()),
         }
     }
 
     #[test]
     fn disabling_removing_and_adding_providers_does_not_change_roles() {
-        let mut inventory = Inventory { schema_version: SCHEMA_VERSION, scanned_at: discovery::now(),
-            providers: vec![provider("alpha", Tier::Economy, false, DiscoveryStatus::Verified),
+        let mut inventory = Inventory {
+            schema_version: SCHEMA_VERSION,
+            scanned_at: discovery::now(),
+            providers: vec![
+                provider("alpha", Tier::Economy, false, DiscoveryStatus::Verified),
                 provider("beta", Tier::Balanced, false, DiscoveryStatus::Verified),
-                provider("gamma", Tier::Expert, true, DiscoveryStatus::Verified)] };
-        let ranked = rank(&inventory, Role::Specialist, &[], &[], Permission::ReadOnly, false, false, None);
+                provider("gamma", Tier::Expert, true, DiscoveryStatus::Verified),
+            ],
+        };
+        let ranked = rank(
+            &inventory,
+            Role::Specialist,
+            &[],
+            &[],
+            Permission::ReadOnly,
+            false,
+            false,
+            None,
+        );
         assert_eq!(ranked[0].provider, "alpha");
-        let ranked = rank(&inventory, Role::Specialist, &[], &["alpha".into()], Permission::ReadOnly, false, false, None);
+        let ranked = rank(
+            &inventory,
+            Role::Specialist,
+            &[],
+            &["alpha".into()],
+            Permission::ReadOnly,
+            false,
+            false,
+            None,
+        );
         assert_eq!(ranked[0].provider, "beta");
         inventory.providers.clear();
-        assert!(rank(&inventory, Role::Manager, &[], &[], Permission::ReadOnly, false, false, None).is_empty());
+        assert!(rank(
+            &inventory,
+            Role::Manager,
+            &[],
+            &[],
+            Permission::ReadOnly,
+            false,
+            false,
+            None
+        )
+        .is_empty());
     }
 
     #[test]
     fn quota_zero_and_unverified_models_are_ineligible() {
         let mut p = provider("a", Tier::Expert, false, DiscoveryStatus::Verified);
         p.models[0].quota_remaining = Some(0);
-        let inventory = Inventory { schema_version: SCHEMA_VERSION, scanned_at: discovery::now(),
-            providers: vec![p, provider("b", Tier::Expert, false, DiscoveryStatus::Detected)] };
-        assert!(rank(&inventory, Role::Manager, &[], &[], Permission::ReadOnly, false, false, None).is_empty());
+        let inventory = Inventory {
+            schema_version: SCHEMA_VERSION,
+            scanned_at: discovery::now(),
+            providers: vec![
+                p,
+                provider("b", Tier::Expert, false, DiscoveryStatus::Detected),
+            ],
+        };
+        assert!(rank(
+            &inventory,
+            Role::Manager,
+            &[],
+            &[],
+            Permission::ReadOnly,
+            false,
+            false,
+            None
+        )
+        .is_empty());
     }
 }

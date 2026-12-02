@@ -18,17 +18,26 @@ pub fn fingerprint(path: &Path) -> std::io::Result<Executable> {
     let path = path.canonicalize()?;
     let metadata = fs::metadata(&path)?;
     if !metadata.is_file() {
-        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "not a file"));
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "not a file",
+        ));
     }
     Ok(Executable {
         path,
         bytes: metadata.len(),
-        modified_ns: metadata.modified()?.duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos(),
+        modified_ns: metadata
+            .modified()?
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos(),
     })
 }
 
 fn executable_file(path: &Path) -> bool {
-    let Ok(metadata) = fs::metadata(path) else { return false };
+    let Ok(metadata) = fs::metadata(path) else {
+        return false;
+    };
     if !metadata.is_file() {
         return false;
     }
@@ -46,7 +55,10 @@ fn search_dirs(project: &Path) -> Vec<PathBuf> {
     let mut candidates = std::env::var_os("PATH")
         .map(|path| std::env::split_paths(&path).collect::<Vec<_>>())
         .unwrap_or_default();
-    for home in ["HOME", "USERPROFILE"].into_iter().filter_map(std::env::var_os) {
+    for home in ["HOME", "USERPROFILE"]
+        .into_iter()
+        .filter_map(std::env::var_os)
+    {
         let home = PathBuf::from(home);
         candidates.extend([
             home.join(".local").join("bin"),
@@ -57,7 +69,12 @@ fn search_dirs(project: &Path) -> Vec<PathBuf> {
         ]);
     }
     if let Some(local) = std::env::var_os("LOCALAPPDATA") {
-        candidates.push(PathBuf::from(local).join("Microsoft").join("WinGet").join("Links"));
+        candidates.push(
+            PathBuf::from(local)
+                .join("Microsoft")
+                .join("WinGet")
+                .join("Links"),
+        );
     }
     #[cfg(unix)]
     candidates.extend(["/usr/local/bin", "/usr/bin", "/opt/homebrew/bin"].map(PathBuf::from));
@@ -76,7 +93,12 @@ fn search_dirs(project: &Path) -> Vec<PathBuf> {
 fn names(base: &str) -> Vec<String> {
     #[cfg(windows)]
     {
-        vec![format!("{base}.exe"), format!("{base}.cmd"), format!("{base}.bat"), base.to_owned()]
+        vec![
+            format!("{base}.exe"),
+            format!("{base}.cmd"),
+            format!("{base}.bat"),
+            base.to_owned(),
+        ]
     }
     #[cfg(not(windows))]
     {
@@ -107,7 +129,9 @@ pub fn launchable(exe: &Executable) -> bool {
     {
         // Command scripts are not launched: Windows cmd argument escaping is not
         // equivalent to direct argv. Use a trusted native executable instead.
-        exe.path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
+        exe.path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
     }
     #[cfg(not(windows))]
     {
@@ -149,9 +173,11 @@ pub fn scan(
         if disabled.iter().any(|item| item == id) {
             continue;
         }
-        let exe = custom.iter().find(|(name, _)| name == id)
+        let exe = custom
+            .iter()
+            .find(|(name, _)| name == id)
             .and_then(|(_, path)| fingerprint(path).ok())
-             .filter(|exe| !exe.path.starts_with(project));
+            .filter(|exe| !exe.path.starts_with(project));
         // An explicit invalid path must not silently fall back to a different executable.
         let exe = if custom.iter().any(|(name, _)| name == id) {
             exe
@@ -173,23 +199,37 @@ pub fn scan(
         if probe_ids.iter().any(|item| item == id) {
             let result = (|| {
                 if !launchable(&provider.executable) || !unchanged(&provider.executable) {
-                    return Err(AgentError::new(ErrorKind::PolicyDenied, "unlaunchable or changed executable"));
+                    return Err(AgentError::new(
+                        ErrorKind::PolicyDenied,
+                        "unlaunchable or changed executable",
+                    ));
                 }
                 // Probe from a neutral directory, not the project: avoid project hooks.
                 let cwd = std::env::temp_dir();
                 let version = process::run(
-                    &provider.executable.path, &cwd, &["--version".to_owned()],
-                    None, Duration::from_secs(10),
+                    &provider.executable.path,
+                    &cwd,
+                    &["--version".to_owned()],
+                    None,
+                    Duration::from_secs(10),
                 )?;
                 if !version.success {
                     return Err(process::classify_failure(&version.stderr));
                 }
-                let version = version.stdout.lines().find(|line| !line.trim().is_empty())
-                    .ok_or_else(|| AgentError::new(ErrorKind::InvalidOutput, "empty version output"))?;
+                let version = version
+                    .stdout
+                    .lines()
+                    .find(|line| !line.trim().is_empty())
+                    .ok_or_else(|| {
+                        AgentError::new(ErrorKind::InvalidOutput, "empty version output")
+                    })?;
                 provider.version = Some(version.chars().take(160).collect());
                 let models = adapter.list_models(&provider.executable, &cwd)?;
                 if !unchanged(&provider.executable) {
-                    return Err(AgentError::new(ErrorKind::PolicyDenied, "executable changed during probe"));
+                    return Err(AgentError::new(
+                        ErrorKind::PolicyDenied,
+                        "executable changed during probe",
+                    ));
                 }
                 provider.models = models;
                 Ok(())
@@ -226,5 +266,9 @@ pub fn scan(
         }
     }
     providers.sort_by(|a, b| a.id.cmp(&b.id));
-    Inventory { schema_version: SCHEMA_VERSION, scanned_at: now(), providers }
+    Inventory {
+        schema_version: SCHEMA_VERSION,
+        scanned_at: now(),
+        providers,
+    }
 }

@@ -25,8 +25,18 @@ pub struct Project {
 }
 
 const SKIP: &[&str] = &[
-    ".git", ".crewweave", "node_modules", "target", "vendor", "dist", "build",
-    ".venv", "venv", "__pycache__", ".cache", ".idea",
+    ".git",
+    ".crewweave",
+    "node_modules",
+    "target",
+    "vendor",
+    "dist",
+    "build",
+    ".venv",
+    "venv",
+    "__pycache__",
+    ".cache",
+    ".idea",
 ];
 
 fn walk(
@@ -41,7 +51,9 @@ fn walk(
         *truncated = true;
         return;
     }
-    let Ok(entries) = fs::read_dir(dir) else { return };
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
     // No symlink traversal or arbitrary file reads.
     for entry in entries.flatten() {
         if *count >= 3000 {
@@ -53,7 +65,9 @@ fn walk(
         if SKIP.contains(&name.as_str()) || name.starts_with('.') {
             continue;
         }
-        let Ok(kind) = entry.file_type() else { continue };
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
         if kind.is_symlink() {
             continue;
         }
@@ -63,11 +77,25 @@ fn walk(
         } else if kind.is_file() {
             let lower = name.to_ascii_lowercase();
             let significant = [
-                "cargo.toml", "package.json", "pyproject.toml", "go.mod", "pubspec.yaml",
-                "build.gradle", "pom.xml", "requirements.txt", "readme.md",
-            ].contains(&lower.as_str()) || lower.ends_with(".csv") || lower.ends_with(".ipynb")
-                || lower.ends_with(".rs") || lower.ends_with(".ts") || lower.ends_with(".py")
-                || lower.ends_with(".md") || lower.ends_with(".mp3") || lower.ends_with(".wav");
+                "cargo.toml",
+                "package.json",
+                "pyproject.toml",
+                "go.mod",
+                "pubspec.yaml",
+                "build.gradle",
+                "pom.xml",
+                "requirements.txt",
+                "readme.md",
+            ]
+            .contains(&lower.as_str())
+                || lower.ends_with(".csv")
+                || lower.ends_with(".ipynb")
+                || lower.ends_with(".rs")
+                || lower.ends_with(".ts")
+                || lower.ends_with(".py")
+                || lower.ends_with(".md")
+                || lower.ends_with(".mp3")
+                || lower.ends_with(".wav");
             if significant && signals.len() < 128 {
                 if let Ok(relative) = path.strip_prefix(root) {
                     signals.push(relative.to_string_lossy().into_owned());
@@ -83,19 +111,47 @@ pub fn inspect(root: &Path, goal: &str, disabled: Vec<String>) -> Project {
     let mut truncated = false;
     walk(root, root, 0, &mut count, &mut signals, &mut truncated);
     signals.sort();
-    let text = format!("{} {}", root.file_name().unwrap_or_default().to_string_lossy(), goal)
-        .to_ascii_lowercase();
+    let text = format!(
+        "{} {}",
+        root.file_name().unwrap_or_default().to_string_lossy(),
+        goal
+    )
+    .to_ascii_lowercase();
     let software = signals.iter().any(|path| {
-        ["Cargo.toml", "package.json", "pyproject.toml", "go.mod", "pubspec.yaml",
-            "build.gradle", "pom.xml", ".rs", ".ts", ".py"].iter().any(|suffix| path.ends_with(suffix))
+        [
+            "Cargo.toml",
+            "package.json",
+            "pyproject.toml",
+            "go.mod",
+            "pubspec.yaml",
+            "build.gradle",
+            "pom.xml",
+            ".rs",
+            ".ts",
+            ".py",
+        ]
+        .iter()
+        .any(|suffix| path.ends_with(suffix))
     });
-    let domain = if ["song", "music", "lyrics", "audio", "novel", "story", "video", "content"]
-        .iter().any(|word| text.contains(word)) {
+    let domain = if [
+        "song", "music", "lyrics", "audio", "novel", "story", "video", "content",
+    ]
+    .iter()
+    .any(|word| text.contains(word))
+    {
         "content"
-    } else if ["research", "investigate", "literature review"].iter().any(|word| text.contains(word)) {
+    } else if ["research", "investigate", "literature review"]
+        .iter()
+        .any(|word| text.contains(word))
+    {
         "research"
-    } else if ["data analysis", "dataset", "analytics"].iter().any(|word| text.contains(word))
-        || signals.iter().any(|path| path.ends_with(".csv") || path.ends_with(".ipynb")) {
+    } else if ["data analysis", "dataset", "analytics"]
+        .iter()
+        .any(|word| text.contains(word))
+        || signals
+            .iter()
+            .any(|path| path.ends_with(".csv") || path.ends_with(".ipynb"))
+    {
         "data"
     } else if software {
         "software"
@@ -103,28 +159,76 @@ pub fn inspect(root: &Path, goal: &str, disabled: Vec<String>) -> Project {
         "general"
     };
     let (specialist, reviewer, classes) = match domain {
-        "software" => ("Software engineer", "Code and test reviewer", vec!["implementation", "bug fix", "tests"]),
-        "content" => ("Content creator", "Editorial and factual reviewer", vec!["drafting", "creative production", "revision"]),
-        "research" => ("Research analyst", "Evidence reviewer", vec!["research", "source synthesis", "analysis"]),
-        "data" => ("Data analyst", "Reproducibility reviewer", vec!["data cleaning", "analysis", "validation"]),
-        _ => ("Domain specialist", "Independent reviewer", vec!["execution", "analysis"]),
+        "software" => (
+            "Software engineer",
+            "Code and test reviewer",
+            vec!["implementation", "bug fix", "tests"],
+        ),
+        "content" => (
+            "Content creator",
+            "Editorial and factual reviewer",
+            vec!["drafting", "creative production", "revision"],
+        ),
+        "research" => (
+            "Research analyst",
+            "Evidence reviewer",
+            vec!["research", "source synthesis", "analysis"],
+        ),
+        "data" => (
+            "Data analyst",
+            "Reproducibility reviewer",
+            vec!["data cleaning", "analysis", "validation"],
+        ),
+        _ => (
+            "Domain specialist",
+            "Independent reviewer",
+            vec!["execution", "analysis"],
+        ),
     };
     let roles = vec![
-        RoleSpec { role: Role::Architect, specialization: "Design and escalation advisor".into(),
-            task_classes: vec!["architecture".into(), "escalation".into()] },
-        RoleSpec { role: Role::Manager, specialization: "Planner and coordinator".into(),
-            task_classes: vec!["planning".into(), "integration".into()] },
-        RoleSpec { role: Role::Specialist, specialization: specialist.into(),
-            task_classes: classes.into_iter().map(str::to_owned).collect() },
-        RoleSpec { role: Role::Reviewer, specialization: reviewer.into(),
-            task_classes: vec!["verification".into(), "review".into()] },
-        RoleSpec { role: Role::Assistant, specialization: "Low-cost support and deterministic tools".into(),
-            task_classes: vec!["inventory".into(), "formatting".into(), "summarization".into()] },
+        RoleSpec {
+            role: Role::Architect,
+            specialization: "Design and escalation advisor".into(),
+            task_classes: vec!["architecture".into(), "escalation".into()],
+        },
+        RoleSpec {
+            role: Role::Manager,
+            specialization: "Planner and coordinator".into(),
+            task_classes: vec!["planning".into(), "integration".into()],
+        },
+        RoleSpec {
+            role: Role::Specialist,
+            specialization: specialist.into(),
+            task_classes: classes.into_iter().map(str::to_owned).collect(),
+        },
+        RoleSpec {
+            role: Role::Reviewer,
+            specialization: reviewer.into(),
+            task_classes: vec!["verification".into(), "review".into()],
+        },
+        RoleSpec {
+            role: Role::Assistant,
+            specialization: "Low-cost support and deterministic tools".into(),
+            task_classes: vec![
+                "inventory".into(),
+                "formatting".into(),
+                "summarization".into(),
+            ],
+        },
     ];
     Project {
         schema_version: SCHEMA_VERSION,
-        name: root.file_name().unwrap_or_default().to_string_lossy().into_owned(),
-        domain: domain.into(), goal: goal.into(), signals, scanned_files: count,
-        scan_truncated: truncated, roles, disabled_providers: disabled,
+        name: root
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned(),
+        domain: domain.into(),
+        goal: goal.into(),
+        signals,
+        scanned_files: count,
+        scan_truncated: truncated,
+        roles,
+        disabled_providers: disabled,
     }
 }

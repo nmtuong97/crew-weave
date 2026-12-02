@@ -42,34 +42,26 @@ jobs:
           git checkout --detach FETCH_HEAD
           test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
       - name: Install Rust components
+        id: rust_toolchain
         run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy
-      - name: Generate candidate lockfile
-        id: generate_lock
-        run: cargo +stable generate-lockfile
       - name: Test
         run: cargo +stable test --locked --all-targets
       - name: Lint
-        if: success() || failure() && steps.generate_lock.outcome == 'success'
+        if: success() || failure() && steps.rust_toolchain.outcome == 'success'
         run: cargo +stable clippy --locked --all-targets -- -D warnings
       - name: Format
-        if: success() || failure() && steps.generate_lock.outcome == 'success'
+        id: format
+        if: success() || failure() && steps.rust_toolchain.outcome == 'success'
         run: cargo +stable fmt --all -- --check
-      - name: Capture lockfile and formatting patch for review
-        if: always() && matrix.os == 'ubuntu-latest' && steps.generate_lock.outcome == 'success'
+      - name: Capture formatting candidate for review
+        if: always() && matrix.os == 'ubuntu-latest' && steps.format.outcome == 'failure'
         shell: bash
         run: |
           cargo +stable fmt --all
           python3 - <<'PY'
           import json
           from pathlib import Path
-          files = [Path("Cargo.lock"), *Path("src").rglob("*.rs"), *Path("tests").rglob("*.rs")]
+          files = [*Path("src").rglob("*.rs"), *Path("tests").rglob("*.rs")]
           for path in files:
               print("CREWWEAVE_GENERATED " + json.dumps({"path": str(path), "content": path.read_text(encoding="utf-8")}, ensure_ascii=True))
           PY
-      - name: Upload candidate lockfile
-        if: always() && matrix.os == 'ubuntu-latest'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: candidate-cargo-lock
-          path: Cargo.lock
-          if-no-files-found: warn

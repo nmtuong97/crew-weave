@@ -54,7 +54,9 @@ fn parse(args: &[String]) -> AppResult<Options> {
     let mut iter = args.iter();
     while let Some(arg) = iter.next() {
         let next = |iter: &mut std::slice::Iter<'_, String>| {
-            iter.next().cloned().ok_or_else(|| store::invalid("missing option value"))
+            iter.next()
+                .cloned()
+                .ok_or_else(|| store::invalid("missing option value"))
         };
         match arg.as_str() {
             "--project" => options.project = Some(PathBuf::from(next(&mut iter)?)),
@@ -63,10 +65,15 @@ fn parse(args: &[String]) -> AppResult<Options> {
             "--live" => options.live = Some(next(&mut iter)?),
             "--path" => {
                 let value = next(&mut iter)?;
-                let (id, path) = value.split_once('=').ok_or_else(|| store::invalid("expected --path id=/absolute/path"))?;
+                let (id, path) = value
+                    .split_once('=')
+                    .ok_or_else(|| store::invalid("expected --path id=/absolute/path"))?;
                 let path = PathBuf::from(path);
                 if adapters::by_id(id).is_none() || !path.is_absolute() {
-                    return Err(store::invalid("custom path must be absolute and use a supported adapter ID").into());
+                    return Err(store::invalid(
+                        "custom path must be absolute and use a supported adapter ID",
+                    )
+                    .into());
                 }
                 options.custom.push((id.to_owned(), path));
             }
@@ -78,7 +85,9 @@ fn parse(args: &[String]) -> AppResult<Options> {
             "--retry" => options.retry = true,
             "--recover-lock" => options.recover_lock = true,
             "--yes" => options.yes = true,
-            flag if flag.starts_with('-') => return Err(store::invalid("unknown option; run crewweave --help").into()),
+            flag if flag.starts_with('-') => {
+                return Err(store::invalid("unknown option; run crewweave --help").into())
+            }
             _ => options.positional.push(arg.clone()),
         }
     }
@@ -89,9 +98,14 @@ fn parse(args: &[String]) -> AppResult<Options> {
 }
 
 fn ids(value: Option<&str>, allow_all: bool) -> AppResult<Vec<String>> {
-    let Some(value) = value else { return Ok(vec![]) };
+    let Some(value) = value else {
+        return Ok(vec![]);
+    };
     let mut ids: Vec<String> = if value == "all" && allow_all {
-        adapters::registry().iter().map(|adapter| adapter.id().to_owned()).collect()
+        adapters::registry()
+            .iter()
+            .map(|adapter| adapter.id().to_owned())
+            .collect()
     } else {
         value.split(',').map(str::trim).map(str::to_owned).collect()
     };
@@ -128,7 +142,12 @@ fn existing_inventory(layout: &store::Layout, project: &project::Project) -> App
         }
         Ok(inventory)
     } else {
-        Ok(discovery::scan(&layout.project, &[], &[], &project.disabled_providers))
+        Ok(discovery::scan(
+            &layout.project,
+            &[],
+            &[],
+            &project.disabled_providers,
+        ))
     }
 }
 
@@ -138,7 +157,12 @@ fn scan(
     probe: &[String],
     options: &Options,
 ) -> AppResult<Inventory> {
-    let inventory = discovery::scan(&layout.project, probe, &options.custom, &project.disabled_providers);
+    let inventory = discovery::scan(
+        &layout.project,
+        probe,
+        &options.custom,
+        &project.disabled_providers,
+    );
     store::write_json(&layout.inventory(), &inventory)?;
     Ok(inventory)
 }
@@ -164,7 +188,11 @@ fn live_inventory(
 ) -> AppResult<Inventory> {
     if policy.mock {
         // Do not call any real CLI, even if it is installed.
-        Ok(Inventory { schema_version: SCHEMA_VERSION, scanned_at: discovery::now(), providers: vec![] })
+        Ok(Inventory {
+            schema_version: SCHEMA_VERSION,
+            scanned_at: discovery::now(),
+            providers: vec![],
+        })
     } else {
         // Never trust cached paths for actual execution. Re-discover and re-probe
         // only explicitly authorized providers in this invocation.
@@ -182,8 +210,15 @@ fn execute(args: &[String]) -> AppResult<bool> {
         return Ok(true);
     }
     let options = parse(args)?;
-    let positional = options.positional.iter().map(String::as_str).collect::<Vec<_>>();
-    let root = match &options.project { Some(root) => root.clone(), None => std::env::current_dir()? };
+    let positional = options
+        .positional
+        .iter()
+        .map(String::as_str)
+        .collect::<Vec<_>>();
+    let root = match &options.project {
+        Some(root) => root.clone(),
+        None => std::env::current_dir()?,
+    };
     let layout = store::Layout::open(&root)?;
     let mut project = project_config(&layout)?;
     match positional.as_slice() {
@@ -191,7 +226,12 @@ fn execute(args: &[String]) -> AppResult<bool> {
             let goal = options.goal.as_deref().unwrap_or(&project.goal);
             project = project::inspect(&layout.project, goal, project.disabled_providers.clone());
             store::write_json(&layout.config(), &project)?;
-            let inventory = scan(&layout, &project, &ids(options.probe.as_deref(), true)?, &options)?;
+            let inventory = scan(
+                &layout,
+                &project,
+                &ids(options.probe.as_deref(), true)?,
+                &options,
+            )?;
             emit(&serde_json::json!({
                 "project": project,
                 "inventory": inventory,
@@ -200,7 +240,12 @@ fn execute(args: &[String]) -> AppResult<bool> {
             }))?;
         }
         ["scan"] => {
-            emit(&scan(&layout, &project, &ids(options.probe.as_deref(), true)?, &options)?)?;
+            emit(&scan(
+                &layout,
+                &project,
+                &ids(options.probe.as_deref(), true)?,
+                &options,
+            )?)?;
         }
         ["doctor"] | ["providers", "list"] => {
             let inventory = existing_inventory(&layout, &project)?;
@@ -215,15 +260,21 @@ fn execute(args: &[String]) -> AppResult<bool> {
         }
         ["recommend"] => {
             if let Some(goal) = &options.goal {
-                project = project::inspect(&layout.project, goal, project.disabled_providers.clone());
+                project =
+                    project::inspect(&layout.project, goal, project.disabled_providers.clone());
             }
-            emit(&router::recommend(&project, &existing_inventory(&layout, &project)?))?;
+            emit(&router::recommend(
+                &project,
+                &existing_inventory(&layout, &project)?,
+            ))?;
         }
         ["providers", action @ ("enable" | "disable"), provider] => {
             if adapters::by_id(provider).is_none() {
                 return Err(store::invalid("provider has no registered adapter").into());
             }
-            project.disabled_providers.retain(|item| item.as_str() != *provider);
+            project
+                .disabled_providers
+                .retain(|item| item.as_str() != *provider);
             if *action == "disable" {
                 project.disabled_providers.push((*provider).to_owned());
             }
@@ -231,7 +282,10 @@ fn execute(args: &[String]) -> AppResult<bool> {
             emit(&project.disabled_providers)?;
         }
         ["run"] => {
-            let goal = options.goal.as_deref().filter(|goal| !goal.trim().is_empty())
+            let goal = options
+                .goal
+                .as_deref()
+                .filter(|goal| !goal.trim().is_empty())
                 .ok_or_else(|| store::invalid("run requires --goal"))?;
             project = project::inspect(&layout.project, goal, project.disabled_providers.clone());
             let policy = policy(&options)?;
@@ -247,10 +301,20 @@ fn execute(args: &[String]) -> AppResult<bool> {
             let policy = policy(&options)?;
             let state = runtime::load(&layout, id)?;
             if state.policy != policy {
-                return Err(store::invalid("repeat the original run policy before resuming").into());
+                return Err(
+                    store::invalid("repeat the original run policy before resuming").into(),
+                );
             }
             let inventory = live_inventory(&layout, &project, &policy, &options)?;
-            let resumed = runtime::resume(&layout, &project, id, &inventory, &policy, options.retry, options.recover_lock)?;
+            let resumed = runtime::resume(
+                &layout,
+                &project,
+                id,
+                &inventory,
+                &policy,
+                options.retry,
+                options.recover_lock,
+            )?;
             emit(&resumed)?;
             return Ok(!resumed.blocked());
         }
@@ -280,7 +344,13 @@ mod tests {
 
     #[test]
     fn mock_and_live_are_mutually_exclusive() {
-        assert!(parse(&["run".into(), "--mock".into(), "--live".into(), "codex".into()]).is_err());
+        assert!(parse(&[
+            "run".into(),
+            "--mock".into(),
+            "--live".into(),
+            "codex".into()
+        ])
+        .is_err());
     }
 
     #[test]

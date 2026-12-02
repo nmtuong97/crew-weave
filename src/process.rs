@@ -84,10 +84,7 @@ fn read_bounded<R: Read + Send + 'static>(reader: R) -> Receiver<AgentOutcome<St
     receiver
 }
 
-fn receive(
-    receiver: Receiver<AgentOutcome<String>>,
-    deadline: Instant,
-) -> AgentOutcome<String> {
+fn receive(receiver: Receiver<AgentOutcome<String>>, deadline: Instant) -> AgentOutcome<String> {
     receiver
         .recv_timeout(deadline.saturating_duration_since(Instant::now()))
         .map_err(|_| AgentError::new(ErrorKind::Timeout, "provider output did not close"))?
@@ -183,7 +180,10 @@ pub fn classify_failure(text: &str) -> AgentError {
         ErrorKind::Failed
     };
     // Never persist raw provider logs: they may contain secrets.
-    AgentError::new(kind, "provider reported failure; inspect its official CLI locally")
+    AgentError::new(
+        kind,
+        "provider reported failure; inspect its official CLI locally",
+    )
 }
 
 #[cfg(test)]

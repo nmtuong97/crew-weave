@@ -8,11 +8,7 @@ use std::time::Instant;
 
 pub struct Codex;
 
-fn rpc_read(
-    rx: &Receiver<Value>,
-    id: u64,
-    deadline: Instant,
-) -> AgentOutcome<Value> {
+fn rpc_read(rx: &Receiver<Value>, id: u64, deadline: Instant) -> AgentOutcome<Value> {
     loop {
         let response = rx
             .recv_timeout(deadline.saturating_duration_since(Instant::now()))
@@ -76,12 +72,18 @@ fn list_via_app_server(exe: &Executable, cwd: &Path) -> AgentOutcome<Vec<Model>>
             )?;
             let page = rpc_read(&rx, id, deadline)?;
             models.extend(json_models(&page, "codex app-server model/list"));
-            cursor = page.get("nextCursor").and_then(Value::as_str).map(str::to_owned);
+            cursor = page
+                .get("nextCursor")
+                .and_then(Value::as_str)
+                .map(str::to_owned);
             if cursor.is_none() {
                 return nonempty_models(models);
             }
         }
-        Err(AgentError::new(ErrorKind::InvalidOutput, "model list pagination limit reached"))
+        Err(AgentError::new(
+            ErrorKind::InvalidOutput,
+            "model list pagination limit reached",
+        ))
     })();
     process::terminate(&mut child);
     result
@@ -98,18 +100,28 @@ fn normalize(output: process::Output, request: &AgentRequest) -> AgentOutcome<Ag
         let event: Value = serde_json::from_str(line).map_err(|_| invalid_output())?;
         match event.get("type").and_then(Value::as_str) {
             Some("thread.started") => {
-                session = event.get("thread_id").and_then(Value::as_str).map(str::to_owned);
+                session = event
+                    .get("thread_id")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned);
             }
             Some("turn.completed") => {
                 complete = true;
                 input_tokens = event.pointer("/usage/input_tokens").and_then(Value::as_u64);
-                output_tokens = event.pointer("/usage/output_tokens").and_then(Value::as_u64);
+                output_tokens = event
+                    .pointer("/usage/output_tokens")
+                    .and_then(Value::as_u64);
             }
-            Some("turn.failed" | "error") => return Err(process::classify_failure(&event.to_string())),
-            Some("item.completed") => {
-                if event.pointer("/item/type").and_then(Value::as_str) == Some("agent_message") {
-                    response = event.pointer("/item/text").and_then(Value::as_str).map(str::to_owned);
-                }
+            Some("turn.failed" | "error") => {
+                return Err(process::classify_failure(&event.to_string()))
+            }
+            Some("item.completed")
+                if event.pointer("/item/type").and_then(Value::as_str) == Some("agent_message") =>
+            {
+                response = event
+                    .pointer("/item/text")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned);
             }
             _ => {}
         }
@@ -117,7 +129,12 @@ fn normalize(output: process::Output, request: &AgentRequest) -> AgentOutcome<Ag
     if !complete {
         return Err(invalid_output());
     }
-    let mut result = make_result("codex", request, &response.ok_or_else(invalid_output)?, output.elapsed_ms)?;
+    let mut result = make_result(
+        "codex",
+        request,
+        &response.ok_or_else(invalid_output)?,
+        output.elapsed_ms,
+    )?;
     result.session_id = session;
     result.input_tokens = input_tokens;
     result.output_tokens = output_tokens;
@@ -146,21 +163,42 @@ impl AgentAdapter for Codex {
         let sandbox = match request.permission {
             Permission::ReadOnly => "read-only",
             Permission::WorkspaceWrite => "workspace-write",
-            Permission::ProviderNativeReview => return Err(AgentError::new(ErrorKind::PolicyDenied, "unsupported permission")),
+            Permission::ProviderNativeReview => {
+                return Err(AgentError::new(
+                    ErrorKind::PolicyDenied,
+                    "unsupported permission",
+                ))
+            }
         };
         let mut args = vec![
-            "-a".to_owned(), "never".to_owned(), "exec".to_owned(), "--json".to_owned(),
-            "--sandbox".to_owned(), sandbox.to_owned(), "--skip-git-repo-check".to_owned(),
-            "--ephemeral".to_owned(), "--model".to_owned(), request.model.clone(),
+            "-a".to_owned(),
+            "never".to_owned(),
+            "exec".to_owned(),
+            "--json".to_owned(),
+            "--sandbox".to_owned(),
+            sandbox.to_owned(),
+            "--skip-git-repo-check".to_owned(),
+            "--ephemeral".to_owned(),
+            "--model".to_owned(),
+            request.model.clone(),
         ];
         if let Some(effort) = &request.effort {
-            args.extend(["-c".to_owned(), format!("model_reasoning_effort=\"{effort}\"")]);
+            args.extend([
+                "-c".to_owned(),
+                format!("model_reasoning_effort=\"{effort}\""),
+            ]);
         }
         args.push("-".to_owned());
-        normalize(process::run(
-            &exe.path, &request.workspace, &args, Some(&request.prompt),
-            Duration::from_secs(request.timeout_seconds),
-        )?, request)
+        normalize(
+            process::run(
+                &exe.path,
+                &request.workspace,
+                &args,
+                Some(&request.prompt),
+                Duration::from_secs(request.timeout_seconds),
+            )?,
+            request,
+        )
     }
 }
 
@@ -171,10 +209,16 @@ mod tests {
 
     fn request() -> AgentRequest {
         AgentRequest {
-            schema_version: SCHEMA_VERSION, run_id: "run".into(), task_id: "plan".into(),
-            role: Role::Manager, workspace: std::path::PathBuf::new(), prompt: "test".into(),
-            model: "fixture-model".into(), effort: None,
-            permission: Permission::ReadOnly, timeout_seconds: 10,
+            schema_version: SCHEMA_VERSION,
+            run_id: "run".into(),
+            task_id: "plan".into(),
+            role: Role::Manager,
+            workspace: std::path::PathBuf::new(),
+            prompt: "test".into(),
+            model: "fixture-model".into(),
+            effort: None,
+            permission: Permission::ReadOnly,
+            timeout_seconds: 10,
         }
     }
 
@@ -201,6 +245,9 @@ mod tests {
             stdout: "{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"partial\"}}".into(),
             stderr: String::new(), elapsed_ms: 1,
         };
-        assert_eq!(normalize(output, &request()).unwrap_err().kind, ErrorKind::InvalidOutput);
+        assert_eq!(
+            normalize(output, &request()).unwrap_err().kind,
+            ErrorKind::InvalidOutput
+        );
     }
 }
